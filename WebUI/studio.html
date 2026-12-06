@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SideScreen</title>
+  <link rel="stylesheet" href="./shared/themes.css" />
+  <link rel="stylesheet" href="./studio.css" />
+</head>
+<body>
+  <div class="studio-shell">
+    <!-- Native Windows 11 Titlebar -->
+    <header class="titlebar">
+      <div class="titlebar-drag" id="titlebar-drag">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+              <rect x="2.5" y="4.5" width="13.5" height="15" rx="2.5" stroke="#9ca3af" stroke-width="1.8"/>
+              <rect x="17.5" y="4.5" width="4" height="15" rx="1.5" fill="#4cc2ff"/>
+            </svg>
+          </div>
+          <span>SideScreen</span>
+          <span class="version-chip" id="app-version-chip">v0.2.0</span>
+        </div>
+        <div class="status-pill" id="live-status-pill">
+          <span class="status-dot"></span>
+          <span id="live-status-text">Display Off</span>
+        </div>
+      </div>
+
+      <div class="titlebar-actions">
+        <div class="page-stepper" id="titlebar-stepper" style="display:none">
+          <button class="icon-btn" id="btn-prev-page" title="Previous Page (Ctrl+Alt+Left)">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5L5.5 8 10 12.5"/></svg>
+          </button>
+          <span id="titlebar-page-label" class="page-stepper-label">1 / 2</span>
+          <button class="icon-btn" id="btn-next-page" title="Next Page (Ctrl+Alt+Right)">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5L10.5 8 6 12.5"/></svg>
+          </button>
+        </div>
+
+        <button class="btn btn-sm" id="btn-title-clickthrough" title="Toggle Click-Through vs Interactive Touch/Swipe">Interactive</button>
+        <button class="btn btn-sm" id="btn-identify" title="Show monitor numbers on connected screens">Identify</button>
+        <button class="btn btn-primary btn-sm" id="btn-toggle-display">Launch Display</button>
+
+        <div class="win-controls">
+          <button class="win-btn" id="win-min" title="Minimize" aria-label="Minimize">
+            <svg width="10" height="10" viewBox="0 0 10 10"><path d="M1 5h8" stroke="currentColor" stroke-width="1.1"/></svg>
+          </button>
+          <button class="win-btn" id="win-max" title="Maximize" aria-label="Maximize">
+            <svg width="10" height="10" viewBox="0 0 10 10" fill="none"><rect x="1.5" y="1.5" width="7" height="7" stroke="currentColor" stroke-width="1.1"/></svg>
+          </button>
+          <button class="win-btn close" id="win-close" title="Close" aria-label="Close">
+            <svg width="10" height="10" viewBox="0 0 10 10"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- WinUI-Style Workspace -->
+    <div class="workspace">
+      <aside class="sidebar">
+        <div class="nav-groups">
+          <div class="nav-group-label">Display</div>
+          <nav class="nav-list">
+            <button class="nav-btn active" data-tab="monitors">
+              <span class="nav-ico">
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="1.5" y="2.5" width="13" height="9" rx="1.5"/>
+                  <path d="M5.5 14h5M8 11.5V14"/>
+                </svg>
+              </span>
+              <span>Displays &amp; Control</span>
+            </button>
+            <button class="nav-btn" data-tab="presets">
+              <span class="nav-ico">
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="2" y="2.5" width="5" height="11" rx="1"/>
+                  <rect x="9" y="2.5" width="5" height="11" rx="1"/>
+                </svg>
+              </span>
+              <span>Pages &amp; Presets</span>
+            </button>
+            <button class="nav-btn" data-tab="editor">
+              <span class="nav-ico">
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="2" y="2" width="5" height="5" rx="1"/>
+                  <rect x="9" y="2" width="5" height="5" rx="1"/>
+                  <rect x="2" y="9" width="5" height="5" rx="1"/>
+                  <rect x="9" y="9" width="5" height="5" rx="1"/>
+                </svg>
+              </span>
+              <span>Layout Studio</span>
+            </button>
+            <button class="nav-btn" data-tab="theme">
+              <span class="nav-ico">
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="8" cy="8" r="5.5"/>
+                  <circle cx="6.2" cy="6.2" r=".7" fill="currentColor"/>
+                  <circle cx="9.8" cy="6.2" r=".7" fill="currentColor"/>
+                  <circle cx="6.2" cy="9.8" r=".7" fill="currentColor"/>
+                </svg>
+              </span>
+              <span>Theme &amp; Media</span>
+            </button>
+          </nav>
+
+          <div class="nav-group-label" style="margin-top:16px">System</div>
+          <nav class="nav-list">
+            <button class="nav-btn" data-tab="alerts">
+              <span class="nav-ico">
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M4.2 6.5a3.8 3.8 0 0 1 7.6 0c0 3 1.2 4.2 1.2 4.2H3s1.2-1.2 1.2-4.2Z"/>
+                  <path d="M6.6 12.8a1.5 1.5 0 0 0 2.8 0"/>
+                </svg>
+              </span>
+              <span>Alerts &amp; Audio</span>
+            </button>
+            <button class="nav-btn" data-tab="settings">
+              <span class="nav-ico">
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="8" cy="8" r="2.2"/>
+                  <path d="M8 2v1.3M8 12.7V14M2 8h1.3M12.7 8H14M3.8 3.8l.9.9M11.3 11.3l.9.9M12.2 3.8l-.9.9M4.7 11.3l-.9.9"/>
+                </svg>
+              </span>
+              <span>Settings &amp; Updates</span>
+            </button>
+          </nav>
+        </div>
+
+        <div class="sidebar-footer">
+          <div class="sidebar-footer-head">
+            <span>Editing Page</span>
+            <span id="sidebar-profile-grid" class="sidebar-grid-badge">6×12</span>
+          </div>
+          <div id="sidebar-profile-name" class="sidebar-page-title">Obsidian Glass</div>
+          <div id="sidebar-elevation-note" class="sidebar-sub-note">Full hardware sensors active</div>
+          <button type="button" class="btn btn-sm" id="btn-open-onboarding" style="width:100%;margin-top:8px;justify-content:center">Setup Guide &amp; Calibration</button>
+        </div>
+      </aside>
+
+      <main class="main-content" id="main-content"></main>
+    </div>
+  </div>
+
+  <div class="toast-host" id="toast-host" aria-live="polite"></div>
+  <script type="module" src="./studio.js"></script>
+</body>
+</html>
