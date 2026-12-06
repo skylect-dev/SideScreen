@@ -282,7 +282,7 @@ html, body {
 }
 
 .ss-ring-value {
-  font-size: clamp(14px, 27cqw, 36px);
+  font-size: calc(clamp(13px, 23cqw, 32px) * var(--w-text-scale, var(--ss-text-scale, 1)) * var(--w-scale-value, 1));
   font-weight: 750;
   letter-spacing: -0.03em;
   line-height: 1;
@@ -297,9 +297,9 @@ html, body {
 }
 
 .ss-ring-sub {
-  margin-top: -6px;
+  margin-top: -4px;
   max-width: 100%;
-  padding: 0 4px;
+  padding: 1px 4px 2px;
   position: relative;
   z-index: 2;
   flex-shrink: 0;
