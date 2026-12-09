@@ -17,6 +17,8 @@ export class SideScreenRenderer {
     this.mountEl = mountEl;
     this.interactive = Boolean(options.interactive);
     this.onSelectWidget = options.onSelectWidget || null;
+    this.onEditTarget = options.onEditTarget || null;
+    this.onEmptyCellClick = options.onEmptyCellClick || null;
     this.onLayoutChange = options.onLayoutChange || null;
     this.onStepPage = options.onStepPage || null;
     this.onSelectPage = options.onSelectPage || null;
@@ -740,7 +742,17 @@ export class SideScreenRenderer {
 
     this.grid.addEventListener('pointerdown', (e) => {
       const card = e.target.closest('.ss-card');
-      if (!card || !this.profile) return;
+      if (!card || !this.profile) {
+        if (!card && this.profile && e.button === 0 && e.target === this.grid) {
+          const m = getCellMetrics();
+          const rx = e.clientX - m.rect.left - m.pad;
+          const ry = e.clientY - m.rect.top - m.pad;
+          const col = Math.max(1, Math.min(m.cols, Math.floor(rx / (m.cellW + m.gap)) + 1));
+          const row = Math.max(1, Math.min(m.rows, Math.floor(ry / (m.cellH + m.gap)) + 1));
+          this.onEmptyCellClick?.({ col, row, clientX: e.clientX, clientY: e.clientY });
+        }
+        return;
+      }
       const widgetId = card.dataset.widgetId;
       const widget = this.profile.widgets.find(w => w.id === widgetId);
       if (!widget) return;
@@ -753,6 +765,8 @@ export class SideScreenRenderer {
       const metrics = getCellMetrics();
       dragState = {
         mode: isResize ? 'resize' : 'move',
+        card,
+        downTarget: e.target,
         widget,
         startX: e.clientX,
         startY: e.clientY,
@@ -799,9 +813,9 @@ export class SideScreenRenderer {
       ghost.style.gridRow = `${dragState.nextRow} / span ${dragState.nextRowSpan}`;
     });
 
-    window.addEventListener('pointerup', () => {
+    window.addEventListener('pointerup', (e) => {
       if (!dragState) return;
-      const { widget, nextCol, nextRow, nextColSpan, nextRowSpan } = dragState;
+      const { mode, card, downTarget, startX, startY, widget, nextCol, nextRow, nextColSpan, nextRowSpan } = dragState;
       if (ghost) {
         ghost.remove();
         ghost = null;
@@ -820,6 +834,21 @@ export class SideScreenRenderer {
         widget.rowSpan = nextRowSpan;
         this._updateGridGeometry();
         this.onLayoutChange?.(structuredClone(this.profile));
+      } else if (mode === 'move' && Math.hypot(e.clientX - startX, e.clientY - startY) < 6) {
+        const hit = downTarget || e.target;
+        let fieldRegion = null;
+        if (hit.closest('.ss-header')) fieldRegion = 'header';
+        else if (hit.closest('.ss-ring-sub, .ss-subtext, .ss-clock-date, .ss-media-artist, .ss-sys-up, .ss-weather-cond, .ss-weather-feels, .ss-weather-side, .ss-audio-dev')) fieldRegion = 'sub';
+        else if (hit.closest('.ss-meta-row, .ss-list-rows, .ss-subbar-wrap, .ss-weather-chips, .ss-weather-range-wrap, .ss-weather-forecast, .ss-notif-grid, .ss-notif-feed')) fieldRegion = 'meta';
+        else if (hit.closest('.ss-ring-box, .ss-big-value, .ss-clock-time, .ss-weather-temp, .ss-weather-primary, .ss-media-title, .ss-sys-host, .ss-badge-title, .ss-core-grid, .ss-viz-bars')) fieldRegion = 'value';
+
+        this.onEditTarget?.({
+          widgetId: widget.id,
+          fieldRegion,
+          cardRect: card.getBoundingClientRect(),
+          clientX: e.clientX,
+          clientY: e.clientY
+        });
       }
       dragState = null;
     });

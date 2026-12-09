@@ -872,6 +872,23 @@ html, body {
   border-color: rgba(56, 189, 248, 0.55);
 }
 
+.ss-card.is-editable .ss-header:hover,
+.ss-card.is-editable .ss-ring-box:hover,
+.ss-card.is-editable .ss-big-value:hover,
+.ss-card.is-editable .ss-clock-time:hover,
+.ss-card.is-editable .ss-weather-temp:hover,
+.ss-card.is-editable .ss-ring-sub:hover,
+.ss-card.is-editable .ss-subtext:hover,
+.ss-card.is-editable .ss-clock-date:hover,
+.ss-card.is-editable .ss-meta-row:hover,
+.ss-card.is-editable .ss-list-rows:hover,
+.ss-card.is-editable .ss-subbar-wrap:hover {
+  outline: 1px dashed rgba(76, 194, 255, 0.65);
+  outline-offset: 2px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
 .ss-card.is-selected {
   outline: 2px solid #38bdf8;
   outline-offset: 1px;

@@ -87,9 +87,49 @@ const state = {
   renderer: null,
   onboardingRenderer: null,
   onboardingStep: 1,
+  studioPopover: null,
   saveTimer: null,
   lastSaveAt: 0
 };
+
+const DEFAULT_TITLES_BY_TYPE = {
+  clock: ['clock', 'clock & date', 'time'],
+  weather: ['weather', 'local', 'local weather'],
+  cpu: ['cpu', 'processor', 'processor (cpu)'],
+  gpu: ['gpu', 'graphics', 'graphics (gpu)'],
+  cpu_cores: ['cpu', 'cores', 'core matrix', 'cpu core matrix'],
+  vram: ['vram', 'vram & clocks'],
+  ram: ['ram', 'memory', 'memory (ram)'],
+  temps: ['temps', 'thermal', 'thermals', 'thermal array'],
+  power: ['power', 'system power', 'total power'],
+  fans: ['fans', 'cooling', 'cooling & fans'],
+  network: ['network', 'network speed', 'uplink'],
+  storage: ['storage', 'drives', 'storage drives'],
+  media: ['media', 'now playing'],
+  notifications: ['notifications', 'alerts'],
+  audio_viz: ['audio', 'audio spectrum'],
+  sysinfo: ['sysinfo', 'system', 'system status'],
+  badge: ['rig', 'rig banner', 'banner'],
+  sensor: ['sensor', 'custom sensor'],
+  divider: ['section', 'section title', 'divider']
+};
+
+function defaultWidgetTitle(spec) {
+  if (!spec) return '';
+  const overrides = {
+    weather: 'Weather',
+    storage: 'Drives',
+    media: 'Now Playing',
+    audio_viz: 'Audio',
+    cpu_cores: 'Core Matrix',
+    temps: 'Thermals',
+    power: 'System Power',
+    sysinfo: 'System',
+    badge: 'Rig Banner',
+    divider: 'Section'
+  };
+  return overrides[spec.type] || spec.label.split(' ')[0];
+}
 
 const mainEl = document.getElementById('main-content');
 
@@ -250,6 +290,12 @@ function destroyPreviewRenderer() {
 
 function renderActiveTab() {
   closeSensorCascadeMenu();
+  if (state.activeTab === 'theme') {
+    state.activeTab = 'editor';
+    state.studioPopover = { kind: 'theme' };
+  } else if (state.activeTab !== 'editor') {
+    closeStudioPopover();
+  }
   destroyPreviewRenderer();
   mainEl.classList.toggle('no-pad', state.activeTab === 'editor');
 
@@ -266,7 +312,6 @@ function renderActiveTab() {
     case 'monitors': renderMonitorsTab(); break;
     case 'presets': renderPresetsTab(); break;
     case 'editor': renderEditorTab(); break;
-    case 'theme': renderThemeTab(); break;
     case 'alerts': renderAlertsTab(); break;
     case 'settings': renderSettingsTab(); break;
   }
@@ -1000,7 +1045,7 @@ function renderEditorTab() {
 
   mainEl.innerHTML = `
     <div class="editor-layout">
-      <div class="editor-stage-wrap">
+      <div class="editor-stage-wrap" style="flex:1;min-height:0">
         <div class="editor-toolbar">
           <div class="editor-page-pills">
             ${deck.map((pid, idx) => {
@@ -1010,9 +1055,11 @@ function renderEditorTab() {
             }).join('')}
           </div>
           <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
+            <button class="btn btn-primary btn-sm" id="btn-ed-add" title="Add a widget to the dashboard">${ICONS.plus} Add Widget</button>
+            <button class="btn btn-sm" id="btn-ed-grid" title="Edit page name, columns, rows, gap &amp; padding">Grid (${prof.columns}×${prof.rows})</button>
+            <button class="btn btn-sm" id="btn-ed-theme" title="Backdrop, GIF/MP4 media, colors, global font &amp; scale">Theme &amp; Media</button>
             <button class="btn btn-sm" id="btn-editor-undo" ${canUndo ? '' : 'disabled style="opacity:0.45;cursor:default"'} title="Undo layout edit (Ctrl+Z)">Undo</button>
-            <button class="btn btn-sm" id="btn-editor-theme" title="Open Theme &amp; Media for this page">Theme</button>
-            <select id="preview-shape-select" style="width:162px;padding:4px 8px" title="Preview Aspect">
+            <select id="preview-shape-select" style="width:154px;padding:4px 8px" title="Preview Aspect">
               ${PREVIEW_SHAPES.map(s => `<option value="${s.id}" ${state.previewShape === s.id ? 'selected' : ''}>${s.label}</option>`).join('')}
             </select>
           </div>
@@ -1024,9 +1071,11 @@ function renderEditorTab() {
             </div>
           </div>
         </div>
+        <div class="editor-hint-strip">
+          <span>Click any text field or widget to customize · Drag to move · ↘ Resize · Click empty space to add a widget</span>
+          <span>Shortcuts: Ctrl+Z Undo · Ctrl+D Clone · Del Remove · Arrows Nudge</span>
+        </div>
       </div>
-
-      <aside class="editor-inspector" id="editor-inspector"></aside>
     </div>
   `;
 
@@ -1034,13 +1083,25 @@ function renderEditorTab() {
     btn.onclick = () => {
       state.config.activeProfileId = btn.dataset.edPage;
       state.selectedWidgetId = null;
+      closeStudioPopover();
       scheduleSave(true);
       renderEditorTab();
     };
   });
 
+  document.getElementById('btn-ed-add').onclick = (e) => {
+    e.stopPropagation();
+    toggleToolbarPopover('add', e.currentTarget);
+  };
+  document.getElementById('btn-ed-grid').onclick = (e) => {
+    e.stopPropagation();
+    toggleToolbarPopover('grid', e.currentTarget);
+  };
+  document.getElementById('btn-ed-theme').onclick = (e) => {
+    e.stopPropagation();
+    toggleToolbarPopover('theme', e.currentTarget);
+  };
   document.getElementById('btn-editor-undo').onclick = () => popUndo();
-  document.getElementById('btn-editor-theme').onclick = () => { state.activeTab = 'theme'; renderActiveTab(); };
   document.getElementById('preview-shape-select').onchange = (e) => {
     state.previewShape = e.target.value;
     sizePreviewBezel();
@@ -1051,8 +1112,23 @@ function renderEditorTab() {
     interactive: true,
     onSelectWidget: (wid) => {
       state.selectedWidgetId = wid;
-      state.inspectorMode = 'widget';
-      renderInspector();
+    },
+    onEditTarget: ({ widgetId, fieldRegion, cardRect }) => {
+      state.selectedWidgetId = widgetId;
+      openStudioPopover({
+        kind: fieldRegion ? 'field' : 'widget',
+        widgetId,
+        fieldRegion: fieldRegion || 'header',
+        anchorRect: cardRect
+      });
+    },
+    onEmptyCellClick: ({ col, row, clientX, clientY }) => {
+      openStudioPopover({
+        kind: 'add',
+        col,
+        row,
+        anchorRect: { left: clientX - 8, right: clientX + 8, top: clientY - 8, bottom: clientY + 8 }
+      });
     },
     onLayoutChange: (updatedProf) => {
       const idx = state.config.profiles.findIndex(p => p.id === updatedProf.id);
@@ -1073,7 +1149,9 @@ function renderEditorTab() {
     selectedWidgetId: state.selectedWidgetId
   });
 
-  renderInspector();
+  if (state.studioPopover) {
+    renderStudioPopover();
+  }
 }
 
 function sizePreviewBezel() {
@@ -1651,30 +1729,120 @@ function renderWidgetCustomFields(selected, rawSensors) {
   return extra;
 }
 
-function renderInspector() {
+function closeStudioPopover() {
   closeSensorCascadeMenu();
-  const insp = document.getElementById('editor-inspector');
-  const prof = getActiveProfile();
-  if (!insp || !prof) return;
+  document.getElementById('studio-popover')?.remove();
+  state.studioPopover = null;
+  ['btn-ed-add', 'btn-ed-grid', 'btn-ed-theme'].forEach(id => {
+    document.getElementById(id)?.classList.remove('active');
+  });
+}
 
-  if (!['content', 'style'].includes(state.inspectorTab)) state.inspectorTab = 'content';
-  const selected = prof.widgets.find(w => w.id === state.selectedWidgetId) || null;
-  if (!selected && state.inspectorMode === 'widget') {
-    // Allow staying cleanly on widget empty prompt or add mode
+function toggleToolbarPopover(kind, anchorEl) {
+  if (state.studioPopover?.kind === kind && !state.studioPopover.widgetId) {
+    closeStudioPopover();
+    return;
+  }
+  openStudioPopover({ kind, anchorEl });
+}
+
+function openStudioPopover(opts) {
+  state.studioPopover = { ...opts };
+  renderStudioPopover();
+}
+
+function renderInspector() {
+  if (state.studioPopover) renderStudioPopover();
+}
+
+function positionStudioPopover(pop, popState) {
+  if (!pop) return;
+  const anchorRect = popState.anchorEl?.getBoundingClientRect?.() || popState.anchorRect;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const pw = pop.offsetWidth || 340;
+  const ph = pop.offsetHeight || 360;
+  let left = 24;
+  let top = 80;
+
+  if (anchorRect) {
+    if (popState.anchorEl) {
+      left = Math.min(vw - pw - 14, Math.max(14, anchorRect.right - pw));
+      top = anchorRect.bottom + 8;
+    } else {
+      const spaceRight = vw - anchorRect.right;
+      const spaceLeft = anchorRect.left;
+      if (spaceRight >= pw + 18) {
+        left = anchorRect.right + 12;
+      } else if (spaceLeft >= pw + 18) {
+        left = anchorRect.left - pw - 12;
+      } else {
+        left = Math.min(vw - pw - 14, Math.max(14, anchorRect.left));
+      }
+      top = anchorRect.top;
+    }
   }
 
-  const catalogItem = selected ? WIDGET_CATALOG.find(c => c.type === selected.type) : null;
-  const rawSensors = state.snapshot?.rawSensors || [];
-  const filteredCatalog = WIDGET_CATALOG.filter(w => {
-    const catOk = state.widgetCategory === 'all' || w.category === state.widgetCategory;
-    if (!catOk) return false;
-    if (!state.widgetSearch) return true;
-    const q = state.widgetSearch.toLowerCase();
-    return `${w.label} ${w.desc} ${w.type}`.toLowerCase().includes(q);
+  left = Math.max(14, Math.min(vw - pw - 14, left));
+  top = Math.max(54, Math.min(vh - ph - 14, top));
+  pop.style.left = `${Math.round(left)}px`;
+  pop.style.top = `${Math.round(top)}px`;
+}
+
+if (!window._studioPopoverOutsideBound) {
+  window._studioPopoverOutsideBound = true;
+  document.addEventListener('pointerdown', (e) => {
+    if (!state.studioPopover) return;
+    if (e.target.closest('#studio-popover, #sensor-cascade-menu, .ss-card, .ss-grid, #btn-ed-add, #btn-ed-grid, #btn-ed-theme')) return;
+    closeStudioPopover();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && state.studioPopover && !document.getElementById('sensor-cascade-menu')) {
+      closeStudioPopover();
+    }
+  });
+}
+
+function renderStudioPopover() {
+  closeSensorCascadeMenu();
+  const popState = state.studioPopover;
+  const prof = getActiveProfile();
+  if (!popState || !prof || state.activeTab !== 'editor') {
+    document.getElementById('studio-popover')?.remove();
+    return;
+  }
+
+  ['btn-ed-add', 'btn-ed-grid', 'btn-ed-theme'].forEach(id => {
+    const b = document.getElementById(id);
+    if (!b) return;
+    const active = (id === 'btn-ed-add' && popState.kind === 'add')
+      || (id === 'btn-ed-grid' && popState.kind === 'grid')
+      || (id === 'btn-ed-theme' && popState.kind === 'theme');
+    b.classList.toggle('active', active);
   });
 
-  const opts = selected?.options || {};
-  const scaleSlider = (key, label) => {
+  if (!['content', 'style'].includes(state.inspectorTab)) state.inspectorTab = 'content';
+  const rawSensors = state.snapshot?.rawSensors || [];
+  const selected = (popState.widgetId ? prof.widgets.find(w => w.id === popState.widgetId) : null)
+    || prof.widgets.find(w => w.id === state.selectedWidgetId)
+    || null;
+
+  if ((popState.kind === 'field' || popState.kind === 'widget') && !selected) {
+    closeStudioPopover();
+    return;
+  }
+
+  let pop = document.getElementById('studio-popover');
+  if (!pop) {
+    pop = document.createElement('div');
+    pop.id = 'studio-popover';
+    pop.className = 'studio-popover';
+    document.body.appendChild(pop);
+  }
+  const isWide = popState.kind === 'add' || popState.kind === 'theme' || popState.kind === 'widget';
+  pop.className = `studio-popover ${isWide ? 'wide' : 'compact'}`;
+
+  const scaleSlider = (opts, key, label) => {
     const val = Number(opts[key] || 1);
     return `
       <div class="field">
@@ -1683,321 +1851,557 @@ function renderInspector() {
       </div>`;
   };
 
-  let widgetPaneHtml = '';
-  if (state.inspectorMode === 'widget') {
-    if (!selected) {
-      widgetPaneHtml = `
-        <div class="insp-group" style="text-align:center;padding:20px 14px">
-          <strong style="font-size:13px">No Widget Selected</strong>
-          <span style="font-size:12px;color:var(--st-muted)">Click any widget on the canvas to edit its content, text sizes, or reactive heat settings.</span>
-          <div style="display:flex;gap:8px;justify-content:center;margin-top:4px">
-            <button class="btn btn-primary btn-sm" id="btn-jump-add">${ICONS.plus} Add Widget</button>
-            <button class="btn btn-sm" id="btn-jump-grid">Page Grid</button>
+  let headTitle = 'Customize';
+  let headActions = `<button class="icon-btn" id="btn-pop-close" title="Close">✕</button>`;
+  let bodyHtml = '';
+
+  if (popState.kind === 'field' && selected) {
+    const reg = popState.fieldRegion || 'header';
+    const opts = selected.options || {};
+    const catalogItem = WIDGET_CATALOG.find(c => c.type === selected.type);
+    const regLabels = { header: 'Header', value: 'Main Value', sub: 'Subtitle', meta: 'Footer / Rows' };
+    headTitle = `${escapeHtml(catalogItem?.label || selected.type)} · ${regLabels[reg] || 'Field'}`;
+    headActions = `
+      <button class="btn btn-sm" id="btn-pop-full-widget" title="Open full widget &amp; reactive settings">All Options</button>
+      <button class="btn btn-sm" id="btn-dup-widget" title="Duplicate Widget (Ctrl+D)">Clone</button>
+      <button class="icon-btn danger" id="btn-delete-widget" title="Delete Widget (Del)">${ICONS.trash}</button>
+      <button class="icon-btn" id="btn-pop-close" title="Close">✕</button>
+    `;
+
+    const supportsPrimaryPick = ['cpu', 'gpu', 'ram', 'vram', 'power', 'network'].includes(selected.type);
+    const supportsSubBar = ['cpu', 'gpu', 'ram', 'vram', 'power', 'network', 'sensor'].includes(selected.type);
+    const subBarActive = opts.subBarEnabled === 'true' || (selected.type === 'gpu' && selected.variant === 'bar' && opts.subBarEnabled !== 'false');
+
+    bodyHtml = `
+      <div class="insp-tabs">
+        ${['header', 'value', 'sub', 'meta'].map(r => `<button class="insp-tab-btn ${reg === r ? 'active' : ''}" data-field-region="${r}">${regLabels[r]}</button>`).join('')}
+      </div>
+      ${reg === 'header' ? `
+        <div class="insp-group">
+          <div class="field">
+            <label>Header Title <span style="color:var(--st-muted);font-weight:400">(blank = auto default title)</span></label>
+            <input type="text" id="w-title" value="${escapeHtml(selected.title || '')}" placeholder="Blank = auto default title">
           </div>
-        </div>`;
-    } else {
-      const dynActive = opts.dynamicColor === 'true';
-      const dynEval = evaluateReactiveAccent(selected, state.snapshot, state.config, prof.theme?.accentColor);
-      const effSrc = resolveEffectiveReactiveSource(selected);
-      const defs = getReactiveDefaults(effSrc, state.config?.temperatureUnit || 'C');
-      const warmCol = opts.heatWarmColor || '#f59e0b';
-      const hotCol = opts.heatHotColor || '#f43f5e';
-      const coolCol = selected.accentOverride || prof.theme?.accentColor || '#4cc2ff';
+          ${scaleSlider(opts, 'scaleHeader', 'Header Text Size')}
+          <div class="toggle-row" style="padding:2px 0">
+            <div class="toggle-info"><strong>Show Header</strong></div>
+            <label class="switch"><input type="checkbox" id="w-show-header" ${selected.showHeader !== false ? 'checked' : ''}><span class="slider"></span></label>
+          </div>
+        </div>` : ''}
+      ${reg === 'value' ? `
+        <div class="insp-group">
+          ${scaleSlider(opts, 'scaleValue', 'Main Value Size')}
+          <div class="field">
+            <label style="display:flex;justify-content:space-between"><span>Overall Widget Text Scale</span><code id="w-scale-val" style="font-size:10.5px;color:var(--st-text)">${(selected.textScale ?? 1.0).toFixed(2)}×</code></label>
+            <input type="range" id="w-text-scale" min="0.65" max="2.2" step="0.05" value="${selected.textScale ?? 1.0}">
+          </div>
+          <div class="field">
+            <label>Visual Style</label>
+            <select id="w-variant">
+              ${(catalogItem?.variants || ['compact']).map(v => `<option value="${v}" ${selected.variant === v ? 'selected' : ''}>${escapeHtml(formatVariantLabel(v, selected.type))}</option>`).join('')}
+            </select>
+          </div>
+          ${supportsPrimaryPick ? `
+            <div class="field">
+              <label>Primary Metric Sensor</label>
+              ${renderSensorPickerControl(rawSensors, opts.primarySensorId || '', 'primarySensorId', 'Auto (Default Metric)')}
+            </div>` : ''}
+          ${selected.type === 'sensor' ? `
+            <div class="field">
+              <label>Bound Sensor</label>
+              ${renderSensorPickerControl(rawSensors, selected.customSensorId || '', 'customSensorId', 'Select sensor...')}
+            </div>` : ''}
+          ${renderWidgetCustomFields(selected, rawSensors) ? `
+            <div class="insp-group-title" style="margin-top:4px"><span>Quick Tuning</span></div>
+            ${renderWidgetCustomFields(selected, rawSensors)}` : ''}
+        </div>` : ''}
+      ${reg === 'sub' ? `
+        <div class="insp-group">
+          <div class="field">
+            <label>Custom Subtitle <span style="color:var(--st-muted);font-weight:400">(blank = auto)</span></label>
+            <input type="text" id="w-subtext" value="${escapeHtml(selected.customSubtext || '')}" placeholder="Blank = auto model / date / condition">
+          </div>
+          ${scaleSlider(opts, 'scaleSub', 'Subtitle Text Size')}
+        </div>` : ''}
+      ${reg === 'meta' ? `
+        <div class="insp-group">
+          ${scaleSlider(opts, 'scaleMeta', 'Footer / Rows Text Size')}
+          <div class="toggle-row" style="padding:2px 0">
+            <div class="toggle-info"><strong>Show Footer</strong></div>
+            <label class="switch"><input type="checkbox" id="w-show-footer" ${selected.showFooter !== false ? 'checked' : ''}><span class="slider"></span></label>
+          </div>
+          ${supportsSubBar ? `
+            <div class="toggle-row" style="padding:2px 0">
+              <div class="toggle-info"><strong>Secondary Sub-Bar</strong></div>
+              <label class="switch"><input type="checkbox" id="w-subbar-toggle" ${subBarActive ? 'checked' : ''}><span class="slider"></span></label>
+            </div>` : ''}
+          ${renderWidgetCustomFields(selected, rawSensors) ? `
+            <div class="insp-group-title" style="margin-top:4px"><span>Fields &amp; Rows</span></div>
+            ${renderWidgetCustomFields(selected, rawSensors)}` : ''}
+        </div>` : ''}
+    `;
+  } else if (popState.kind === 'widget' && selected) {
+    const opts = selected.options || {};
+    const catalogItem = WIDGET_CATALOG.find(c => c.type === selected.type);
+    const dynActive = opts.dynamicColor === 'true';
+    const dynEval = evaluateReactiveAccent(selected, state.snapshot, state.config, prof.theme?.accentColor);
+    const effSrc = resolveEffectiveReactiveSource(selected);
+    const defs = getReactiveDefaults(effSrc, state.config?.temperatureUnit || 'C');
+    const warmCol = opts.heatWarmColor || '#f59e0b';
+    const hotCol = opts.heatHotColor || '#f43f5e';
+    const coolCol = selected.accentOverride || prof.theme?.accentColor || '#4cc2ff';
 
-      const isMetricWidget = ['cpu', 'gpu', 'ram', 'vram', 'power', 'network', 'sensor', 'cpu_cores', 'temps'].includes(selected.type);
-      const supportsPrimaryPick = ['cpu', 'gpu', 'ram', 'vram', 'power', 'network'].includes(selected.type);
-      const supportsPillPick = ['cpu', 'gpu', 'ram', 'vram', 'power', 'network', 'sensor', 'cpu_cores', 'temps'].includes(selected.type);
-      const supportsSubBar = ['cpu', 'gpu', 'ram', 'vram', 'power', 'network', 'sensor'].includes(selected.type);
-      const subBarActive = opts.subBarEnabled === 'true' || (selected.type === 'gpu' && selected.variant === 'bar' && opts.subBarEnabled !== 'false');
-      const isTempDefaultHot = ['cpu', 'gpu', 'temps'].includes(selected.type) && !opts.primarySensorId;
-      const alertPlaceholder = isTempDefaultHot ? (state.config?.temperatureUnit === 'F' ? '180°F (82°C)' : '82°C (default)') : 'Optional value';
-      const heatUnitLabel = effSrc === 'sensor' ? (dynEval.unitLabel || '') : defs.unit;
+    const isMetricWidget = ['cpu', 'gpu', 'ram', 'vram', 'power', 'network', 'sensor', 'cpu_cores', 'temps'].includes(selected.type);
+    const supportsPrimaryPick = ['cpu', 'gpu', 'ram', 'vram', 'power', 'network'].includes(selected.type);
+    const supportsPillPick = ['cpu', 'gpu', 'ram', 'vram', 'power', 'network', 'sensor', 'cpu_cores', 'temps'].includes(selected.type);
+    const supportsSubBar = ['cpu', 'gpu', 'ram', 'vram', 'power', 'network', 'sensor'].includes(selected.type);
+    const subBarActive = opts.subBarEnabled === 'true' || (selected.type === 'gpu' && selected.variant === 'bar' && opts.subBarEnabled !== 'false');
+    const isTempDefaultHot = ['cpu', 'gpu', 'temps'].includes(selected.type) && !opts.primarySensorId;
+    const alertPlaceholder = isTempDefaultHot ? (state.config?.temperatureUnit === 'F' ? '180°F (82°C)' : '82°C (default)') : 'Optional value';
+    const heatUnitLabel = effSrc === 'sensor' ? (dynEval.unitLabel || '') : defs.unit;
 
-      widgetPaneHtml = `
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
-          <select id="w-type-select" class="insp-type-select" title="Switch widget type while keeping typography, colors &amp; position">
-            ${WIDGET_CATALOG.map(c => `<option value="${escapeHtml(c.type)}" ${c.type === selected.type ? 'selected' : ''}>${escapeHtml(c.label)}</option>`).join('')}
-          </select>
-          <div style="display:flex;gap:2px;flex-shrink:0">
-            <button class="icon-btn" id="btn-copy-style" title="Copy Style">${ICONS.copy}</button>
-            ${state.copiedStyle ? `<button class="btn btn-sm" id="btn-paste-style" style="padding:2px 7px;font-size:11px" title="Paste copied typography &amp; colors">Paste</button>` : ''}
-            <button class="btn btn-sm" id="btn-dup-widget" style="padding:2px 7px;font-size:11px" title="Duplicate Widget (Ctrl+D)">Clone</button>
-            <button class="icon-btn danger" id="btn-delete-widget" title="Delete Widget (Del)">${ICONS.trash}</button>
+    headTitle = `Widget Settings`;
+    headActions = `
+      <button class="icon-btn" id="btn-copy-style" title="Copy Style">${ICONS.copy}</button>
+      ${state.copiedStyle ? `<button class="btn btn-sm" id="btn-paste-style" style="padding:2px 7px;font-size:11px" title="Paste copied typography &amp; colors">Paste</button>` : ''}
+      <button class="btn btn-sm" id="btn-dup-widget" style="padding:2px 7px;font-size:11px" title="Duplicate Widget (Ctrl+D)">Clone</button>
+      <button class="icon-btn danger" id="btn-delete-widget" title="Delete Widget (Del)">${ICONS.trash}</button>
+      <button class="icon-btn" id="btn-pop-close" title="Close">✕</button>
+    `;
+
+    bodyHtml = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+        <select id="w-type-select" class="insp-type-select" title="Switch widget type while keeping typography, colors &amp; position">
+          ${WIDGET_CATALOG.map(c => `<option value="${escapeHtml(c.type)}" ${c.type === selected.type ? 'selected' : ''}>${escapeHtml(c.label)}</option>`).join('')}
+        </select>
+      </div>
+
+      <div class="insp-tabs">
+        <button class="insp-tab-btn ${state.inspectorTab === 'content' ? 'active' : ''}" data-itab="content">Content</button>
+        <button class="insp-tab-btn ${state.inspectorTab === 'style' ? 'active' : ''}" data-itab="style">Style &amp; Reactive</button>
+      </div>
+
+      <div style="display:${state.inspectorTab === 'content' ? 'flex' : 'none'};flex-direction:column;gap:10px">
+        <div class="insp-group">
+          <div class="insp-group-title"><span>Labels &amp; Layout Style</span></div>
+          <div class="field">
+            <label>Header Title <span style="color:var(--st-muted);font-weight:400">(blank = auto default title)</span></label>
+            <input type="text" id="w-title" value="${escapeHtml(selected.title || '')}" placeholder="Blank = auto default title">
+          </div>
+          <div class="field">
+            <label>Subtitle Override <span style="color:var(--st-muted);font-weight:400">(blank = auto)</span></label>
+            <input type="text" id="w-subtext" value="${escapeHtml(selected.customSubtext || '')}" placeholder="Blank = auto model / date / condition">
+          </div>
+          <div class="field">
+            <label>Visual Style</label>
+            <select id="w-variant">
+              ${(catalogItem?.variants || ['compact']).map(v => `<option value="${v}" ${selected.variant === v ? 'selected' : ''}>${escapeHtml(formatVariantLabel(v, selected.type))}</option>`).join('')}
+            </select>
+          </div>
+          <div style="display:flex;gap:14px">
+            <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer">
+              <input type="checkbox" id="w-show-header" ${selected.showHeader !== false ? 'checked' : ''}> Header
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer">
+              <input type="checkbox" id="w-show-footer" ${selected.showFooter !== false ? 'checked' : ''}> Footer
+            </label>
           </div>
         </div>
 
-        <div class="insp-tabs">
-          <button class="insp-tab-btn ${state.inspectorTab === 'content' ? 'active' : ''}" data-itab="content">Content</button>
-          <button class="insp-tab-btn ${state.inspectorTab === 'style' ? 'active' : ''}" data-itab="style">Style &amp; Reactive</button>
-        </div>
-
-        <div style="display:${state.inspectorTab === 'content' ? 'flex' : 'none'};flex-direction:column;gap:10px">
+        ${renderWidgetCustomFields(selected, rawSensors) ? `
           <div class="insp-group">
-            <div class="insp-group-title"><span>Labels &amp; Layout Style</span></div>
-            <div class="field">
-              <label>Header Title</label>
-              <input type="text" id="w-title" value="${escapeHtml(selected.title)}">
+            <div class="insp-group-title"><span>Widget Tuning &amp; Fields</span></div>
+            ${renderWidgetCustomFields(selected, rawSensors)}
+          </div>` : ''}
+
+        ${isMetricWidget ? `
+          <div class="insp-group">
+            <div class="insp-group-title"><span>Sensors, Sub-Bar &amp; Metrics</span></div>
+            ${supportsPrimaryPick ? `
+              <div class="field">
+                <label>Primary Metric Sensor</label>
+                ${renderSensorPickerControl(rawSensors, opts.primarySensorId || '', 'primarySensorId', 'Auto (Default Metric)')}
+              </div>` : ''}
+            ${(supportsPrimaryPick && opts.primarySensorId) || selected.type === 'sensor' ? `
+              <div class="field">
+                <label>Gauge / Bar Max Scale</label>
+                <input type="number" step="any" data-w-opt="primaryMax" value="${escapeHtml(opts.primaryMax || '')}" placeholder="Auto scale (e.g. 100)">
+              </div>` : ''}
+            ${supportsPillPick ? `
+              <div class="field">
+                <label>Header Badge Sensor</label>
+                ${renderSensorPickerControl(rawSensors, opts.pillSensorId || '', 'pillSensorId', 'Auto (Default Badge)')}
+              </div>` : ''}
+            ${supportsSubBar ? `
+              <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer">
+                <input type="checkbox" id="w-subbar-toggle" ${subBarActive ? 'checked' : ''}> Enable Secondary Sub-Bar
+              </label>
+              ${subBarActive ? `
+                <div class="field">
+                  <label>Sub-Bar Sensor</label>
+                  ${renderSensorPickerControl(rawSensors, opts.subBarSensorId || '', 'subBarSensorId', selected.type === 'gpu' ? 'Auto (VRAM Usage)' : 'Select sensor...')}
+                </div>
+                <div class="grid-2">
+                  <div class="field">
+                    <label>Sub-Bar Label</label>
+                    <input type="text" data-w-opt="subBarLabel" value="${escapeHtml(opts.subBarLabel || '')}" placeholder="${selected.type === 'gpu' ? 'VRAM' : 'Secondary'}">
+                  </div>
+                  <div class="field">
+                    <label>Sub-Bar Max</label>
+                    <input type="number" step="any" data-w-opt="subBarMax" value="${escapeHtml(opts.subBarMax || '')}" placeholder="Auto">
+                  </div>
+                </div>` : ''}` : ''}
+            <div class="grid-2">
+              <div class="field">
+                <label>Decimals</label>
+                <select data-w-opt-sel="decimals">
+                  <option value="" ${!opts.decimals ? 'selected' : ''}>Auto</option>
+                  <option value="0" ${opts.decimals === '0' ? 'selected' : ''}>0 (42)</option>
+                  <option value="1" ${opts.decimals === '1' ? 'selected' : ''}>1 (42.5)</option>
+                  <option value="2" ${opts.decimals === '2' ? 'selected' : ''}>2 (42.50)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Alert Threshold</label>
+                <input type="number" step="any" data-w-opt="alertThreshold" value="${escapeHtml(opts.alertThreshold || '')}" placeholder="${alertPlaceholder}">
+              </div>
             </div>
-            <div class="field">
-              <label>Subtitle Override</label>
-              <input type="text" id="w-subtext" value="${escapeHtml(selected.customSubtext || '')}" placeholder="Auto model / date / condition">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+              <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer">
+                <input type="checkbox" data-w-opt-chk="showMinMax" data-def="0" ${opts.showMinMax === 'true' ? 'checked' : ''}> Show Session Peak
+              </label>
+              <button type="button" class="btn btn-sm" id="w-reset-peaks" style="padding:2px 8px;font-size:11px">Reset Peaks</button>
             </div>
+          </div>` : ''}
+      </div>
+
+      <div style="display:${state.inspectorTab === 'style' ? 'flex' : 'none'};flex-direction:column;gap:10px">
+        <div class="insp-group">
+          <div class="insp-group-title"><span>Surface, Font &amp; Colors</span></div>
+          <div class="grid-2">
             <div class="field">
-              <label>Visual Style</label>
-              <select id="w-variant">
-                ${(catalogItem?.variants || ['compact']).map(v => `<option value="${v}" ${selected.variant === v ? 'selected' : ''}>${escapeHtml(formatVariantLabel(v, selected.type))}</option>`).join('')}
+              <label>Card Surface</label>
+              <select id="w-card-style">
+                <option value="" ${!selected.cardStyleOverride ? 'selected' : ''}>Inherit</option>
+                <option value="glass" ${selected.cardStyleOverride === 'glass' ? 'selected' : ''}>Glass</option>
+                <option value="neon" ${selected.cardStyleOverride === 'neon' ? 'selected' : ''}>Neon</option>
+                <option value="solid" ${selected.cardStyleOverride === 'solid' ? 'selected' : ''}>Solid</option>
+                <option value="minimal" ${selected.cardStyleOverride === 'minimal' ? 'selected' : ''}>Minimal</option>
               </select>
             </div>
-            <div style="display:flex;gap:14px">
-              <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer">
-                <input type="checkbox" id="w-show-header" ${selected.showHeader !== false ? 'checked' : ''}> Header
-              </label>
-              <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer">
-                <input type="checkbox" id="w-show-footer" ${selected.showFooter !== false ? 'checked' : ''}> Footer
-              </label>
+            <div class="field">
+              <label>Font Family</label>
+              <select id="w-font">
+                <option value="" ${!selected.fontFamily ? 'selected' : ''}>Inherit</option>
+                ${FONT_OPTIONS.map(f => `<option value="${escapeHtml(f.value)}" ${selected.fontFamily === f.value ? 'selected' : ''}>${escapeHtml(f.label)}</option>`).join('')}
+              </select>
             </div>
           </div>
-
-          ${renderWidgetCustomFields(selected, rawSensors) ? `
-            <div class="insp-group">
-              <div class="insp-group-title"><span>Widget Tuning &amp; Fields</span></div>
-              ${renderWidgetCustomFields(selected, rawSensors)}
-            </div>` : ''}
-
-          ${isMetricWidget ? `
-            <div class="insp-group">
-              <div class="insp-group-title"><span>Sensors, Sub-Bar &amp; Metrics</span></div>
-              ${supportsPrimaryPick ? `
-                <div class="field">
-                  <label>Primary Metric Sensor</label>
-                  ${renderSensorPickerControl(rawSensors, opts.primarySensorId || '', 'primarySensorId', 'Auto (Default Metric)')}
-                </div>` : ''}
-              ${(supportsPrimaryPick && opts.primarySensorId) || selected.type === 'sensor' ? `
-                <div class="field">
-                  <label>Gauge / Bar Max Scale</label>
-                  <input type="number" step="any" data-w-opt="primaryMax" value="${escapeHtml(opts.primaryMax || '')}" placeholder="Auto scale (e.g. 100)">
-                </div>` : ''}
-              ${supportsPillPick ? `
-                <div class="field">
-                  <label>Header Badge Sensor</label>
-                  ${renderSensorPickerControl(rawSensors, opts.pillSensorId || '', 'pillSensorId', 'Auto (Default Badge)')}
-                </div>` : ''}
-              ${supportsSubBar ? `
-                <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer">
-                  <input type="checkbox" id="w-subbar-toggle" ${subBarActive ? 'checked' : ''}> Enable Secondary Sub-Bar
-                </label>
-                ${subBarActive ? `
-                  <div class="field">
-                    <label>Sub-Bar Sensor</label>
-                    ${renderSensorPickerControl(rawSensors, opts.subBarSensorId || '', 'subBarSensorId', selected.type === 'gpu' ? 'Auto (VRAM Usage)' : 'Select sensor...')}
-                  </div>
-                  <div class="grid-2">
-                    <div class="field">
-                      <label>Sub-Bar Label</label>
-                      <input type="text" data-w-opt="subBarLabel" value="${escapeHtml(opts.subBarLabel || '')}" placeholder="${selected.type === 'gpu' ? 'VRAM' : 'Secondary'}">
-                    </div>
-                    <div class="field">
-                      <label>Sub-Bar Max</label>
-                      <input type="number" step="any" data-w-opt="subBarMax" value="${escapeHtml(opts.subBarMax || '')}" placeholder="Auto">
-                    </div>
-                  </div>` : ''}` : ''}
-              <div class="grid-2">
-                <div class="field">
-                  <label>Decimals</label>
-                  <select data-w-opt-sel="decimals">
-                    <option value="" ${!opts.decimals ? 'selected' : ''}>Auto</option>
-                    <option value="0" ${opts.decimals === '0' ? 'selected' : ''}>0 (42)</option>
-                    <option value="1" ${opts.decimals === '1' ? 'selected' : ''}>1 (42.5)</option>
-                    <option value="2" ${opts.decimals === '2' ? 'selected' : ''}>2 (42.50)</option>
-                  </select>
-                </div>
-                <div class="field">
-                  <label>Alert Threshold</label>
-                  <input type="number" step="any" data-w-opt="alertThreshold" value="${escapeHtml(opts.alertThreshold || '')}" placeholder="${alertPlaceholder}">
-                </div>
+          <div class="grid-2">
+            <div class="field">
+              <label>Accent</label>
+              <div style="display:flex;gap:6px;align-items:center">
+                <input type="color" id="w-accent" value="${coolCol}" style="width:28px;height:24px;padding:1px;border-radius:4px;border:1px solid var(--st-border)">
+                <button class="btn btn-sm" id="w-accent-reset">Reset</button>
               </div>
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-                <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer">
-                  <input type="checkbox" data-w-opt-chk="showMinMax" data-def="0" ${opts.showMinMax === 'true' ? 'checked' : ''}> Show Session Peak
-                </label>
-                <button type="button" class="btn btn-sm" id="w-reset-peaks" style="padding:2px 8px;font-size:11px">Reset Peaks</button>
-              </div>
-            </div>` : ''}
-        </div>
-
-        <div style="display:${state.inspectorTab === 'style' ? 'flex' : 'none'};flex-direction:column;gap:10px">
-          <div class="insp-group">
-            <div class="insp-group-title"><span>Surface, Font &amp; Colors</span></div>
-            <div class="grid-2">
-              <div class="field">
-                <label>Card Surface</label>
-                <select id="w-card-style">
-                  <option value="" ${!selected.cardStyleOverride ? 'selected' : ''}>Inherit</option>
-                  <option value="glass" ${selected.cardStyleOverride === 'glass' ? 'selected' : ''}>Glass</option>
-                  <option value="neon" ${selected.cardStyleOverride === 'neon' ? 'selected' : ''}>Neon</option>
-                  <option value="solid" ${selected.cardStyleOverride === 'solid' ? 'selected' : ''}>Solid</option>
-                  <option value="minimal" ${selected.cardStyleOverride === 'minimal' ? 'selected' : ''}>Minimal</option>
-                </select>
-              </div>
-              <div class="field">
-                <label>Font Family</label>
-                <select id="w-font">
-                  <option value="" ${!selected.fontFamily ? 'selected' : ''}>Inherit</option>
-                  ${FONT_OPTIONS.map(f => `<option value="${escapeHtml(f.value)}" ${selected.fontFamily === f.value ? 'selected' : ''}>${escapeHtml(f.label)}</option>`).join('')}
-                </select>
-              </div>
-            </div>
-            <div class="grid-2">
-              <div class="field">
-                <label>Accent</label>
-                <div style="display:flex;gap:6px;align-items:center">
-                  <input type="color" id="w-accent" value="${coolCol}" style="width:28px;height:24px;padding:1px;border-radius:4px;border:1px solid var(--st-border)">
-                  <button class="btn btn-sm" id="w-accent-reset">Reset</button>
-                </div>
-              </div>
-              <div class="field">
-                <label>Font Color</label>
-                <div style="display:flex;gap:6px;align-items:center">
-                  <input type="color" id="w-text-color" value="${selected.textColorOverride || prof.theme.textColor || '#f8fafc'}" style="width:28px;height:24px;padding:1px;border-radius:4px;border:1px solid var(--st-border)">
-                  <button class="btn btn-sm" id="w-text-color-reset">Reset</button>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div class="insp-group">
-            <div class="insp-group-title">
-              <span>Text Sizes</span>
-              <button class="btn btn-sm btn-subtle" id="w-scales-reset" style="padding:1px 6px;font-size:11px">Reset</button>
             </div>
             <div class="field">
-              <label style="display:flex;justify-content:space-between"><span>Overall Scale</span><code id="w-scale-val" style="font-size:10.5px;color:var(--st-text)">${(selected.textScale ?? 1.0).toFixed(2)}×</code></label>
-              <input type="range" id="w-text-scale" min="0.65" max="2.2" step="0.05" value="${selected.textScale ?? 1.0}">
-            </div>
-            <div class="grid-2">
-              ${scaleSlider('scaleHeader', 'Header')}
-              ${scaleSlider('scaleValue', 'Main Value')}
-              ${scaleSlider('scaleSub', 'Subtitle')}
-              ${scaleSlider('scaleMeta', 'Footer / Rows')}
+              <label>Font Color</label>
+              <div style="display:flex;gap:6px;align-items:center">
+                <input type="color" id="w-text-color" value="${selected.textColorOverride || prof.theme.textColor || '#f8fafc'}" style="width:28px;height:24px;padding:1px;border-radius:4px;border:1px solid var(--st-border)">
+                <button class="btn btn-sm" id="w-text-color-reset">Reset</button>
+              </div>
             </div>
           </div>
+        </div>
 
-          <div class="insp-group">
-            <div class="insp-group-title">
-              <span>Reactive Color &amp; Motion</span>
-              ${dynActive ? `<code style="font-size:10.5px;color:${dynEval.color}">${Math.round(dynEval.val)}${escapeHtml(dynEval.unitLabel)}</code>` : ''}
+        <div class="insp-group">
+          <div class="insp-group-title">
+            <span>Text Sizes</span>
+            <button class="btn btn-sm btn-subtle" id="w-scales-reset" style="padding:1px 6px;font-size:11px">Reset</button>
+          </div>
+          <div class="field">
+            <label style="display:flex;justify-content:space-between"><span>Overall Scale</span><code id="w-scale-val" style="font-size:10.5px;color:var(--st-text)">${(selected.textScale ?? 1.0).toFixed(2)}×</code></label>
+            <input type="range" id="w-text-scale" min="0.65" max="2.2" step="0.05" value="${selected.textScale ?? 1.0}">
+          </div>
+          <div class="grid-2">
+            ${scaleSlider(opts, 'scaleHeader', 'Header')}
+            ${scaleSlider(opts, 'scaleValue', 'Main Value')}
+            ${scaleSlider(opts, 'scaleSub', 'Subtitle')}
+            ${scaleSlider(opts, 'scaleMeta', 'Footer / Rows')}
+          </div>
+        </div>
+
+        <div class="insp-group">
+          <div class="insp-group-title">
+            <span>Reactive Color &amp; Motion</span>
+            ${dynActive ? `<code style="font-size:10.5px;color:${dynEval.color}">${Math.round(dynEval.val)}${escapeHtml(dynEval.unitLabel)}</code>` : ''}
+          </div>
+          <label style="display:flex;align-items:center;gap:7px;font-size:12px;cursor:pointer">
+            <input type="checkbox" id="w-dyn-color" ${dynActive ? 'checked' : ''}> Reactive Heat / Load Color
+          </label>
+          ${dynActive ? `
+            <div class="field">
+              <label>Reactive Metric</label>
+              <select id="w-react-src">
+                <option value="auto" ${(opts.reactiveSource || 'auto') === 'auto' ? 'selected' : ''}>Auto (${escapeHtml(effSrc.replace('_', ' '))})</option>
+                <option value="cpu_temp" ${opts.reactiveSource === 'cpu_temp' ? 'selected' : ''}>CPU Temperature</option>
+                <option value="gpu_temp" ${opts.reactiveSource === 'gpu_temp' ? 'selected' : ''}>GPU Temperature</option>
+                <option value="temps_peak" ${opts.reactiveSource === 'temps_peak' ? 'selected' : ''}>Peak System Temp</option>
+                <option value="cpu_load" ${opts.reactiveSource === 'cpu_load' ? 'selected' : ''}>CPU Load %</option>
+                <option value="gpu_load" ${opts.reactiveSource === 'gpu_load' ? 'selected' : ''}>GPU Load %</option>
+                <option value="ram_load" ${opts.reactiveSource === 'ram_load' ? 'selected' : ''}>RAM Usage %</option>
+                <option value="power" ${opts.reactiveSource === 'power' ? 'selected' : ''}>System Power (W)</option>
+                <option value="audio" ${opts.reactiveSource === 'audio' ? 'selected' : ''}>Audio Peak Level</option>
+                <option value="sensor" ${opts.reactiveSource === 'sensor' ? 'selected' : ''}>Custom Sensor</option>
+              </select>
             </div>
-            <label style="display:flex;align-items:center;gap:7px;font-size:12px;cursor:pointer">
-              <input type="checkbox" id="w-dyn-color" ${dynActive ? 'checked' : ''}> Reactive Heat / Load Color
-            </label>
-            ${dynActive ? `
+            ${effSrc === 'sensor' ? `
               <div class="field">
-                <label>Reactive Metric</label>
-                <select id="w-react-src">
-                  <option value="auto" ${(opts.reactiveSource || 'auto') === 'auto' ? 'selected' : ''}>Auto (${escapeHtml(effSrc.replace('_', ' '))})</option>
-                  <option value="cpu_temp" ${opts.reactiveSource === 'cpu_temp' ? 'selected' : ''}>CPU Temperature</option>
-                  <option value="gpu_temp" ${opts.reactiveSource === 'gpu_temp' ? 'selected' : ''}>GPU Temperature</option>
-                  <option value="temps_peak" ${opts.reactiveSource === 'temps_peak' ? 'selected' : ''}>Peak System Temp</option>
-                  <option value="cpu_load" ${opts.reactiveSource === 'cpu_load' ? 'selected' : ''}>CPU Load %</option>
-                  <option value="gpu_load" ${opts.reactiveSource === 'gpu_load' ? 'selected' : ''}>GPU Load %</option>
-                  <option value="ram_load" ${opts.reactiveSource === 'ram_load' ? 'selected' : ''}>RAM Usage %</option>
-                  <option value="power" ${opts.reactiveSource === 'power' ? 'selected' : ''}>System Power (W)</option>
-                  <option value="audio" ${opts.reactiveSource === 'audio' ? 'selected' : ''}>Audio Peak Level</option>
-                  <option value="sensor" ${opts.reactiveSource === 'sensor' ? 'selected' : ''}>Custom Sensor</option>
+                <label>Reactive Sensor</label>
+                ${renderSensorPickerControl(rawSensors, opts.heatSensorId || selected.customSensorId || opts.primarySensorId || '', 'heatSensorId', 'Auto (Widget Sensor)')}
+              </div>` : ''}
+            <div class="grid-2">
+              <div class="field">
+                <label>Cool Min${heatUnitLabel ? ` (${escapeHtml(heatUnitLabel)})` : ''}</label>
+                <input type="number" id="w-heat-min" value="${escapeHtml(opts.heatMin ?? '')}" placeholder="${defs.min}">
+              </div>
+              <div class="field">
+                <label>Peak Hot${heatUnitLabel ? ` (${escapeHtml(heatUnitLabel)})` : ''}</label>
+                <input type="number" id="w-heat-max" value="${escapeHtml(opts.heatMax ?? '')}" placeholder="${defs.max}">
+              </div>
+            </div>
+            <div class="heat-preview-bar" style="background:linear-gradient(90deg, ${coolCol}, ${warmCol}, ${hotCol})"></div>
+            <div class="grid-2">
+              <div class="field">
+                <label>Transition</label>
+                <select id="w-heat-mode">
+                  <option value="gradient" ${(opts.heatMode || 'gradient') === 'gradient' ? 'selected' : ''}>Smooth Blend</option>
+                  <option value="stepped" ${opts.heatMode === 'stepped' ? 'selected' : ''}>Stepped Zones</option>
                 </select>
               </div>
-              ${effSrc === 'sensor' ? `
-                <div class="field">
-                  <label>Reactive Sensor</label>
-                  ${renderSensorPickerControl(rawSensors, opts.heatSensorId || selected.customSensorId || opts.primarySensorId || '', 'heatSensorId', 'Auto (Widget Sensor)')}
-                </div>` : ''}
-              <div class="grid-2">
-                <div class="field">
-                  <label>Cool Min${heatUnitLabel ? ` (${escapeHtml(heatUnitLabel)})` : ''}</label>
-                  <input type="number" id="w-heat-min" value="${escapeHtml(opts.heatMin ?? '')}" placeholder="${defs.min}">
-                </div>
-                <div class="field">
-                  <label>Peak Hot${heatUnitLabel ? ` (${escapeHtml(heatUnitLabel)})` : ''}</label>
-                  <input type="number" id="w-heat-max" value="${escapeHtml(opts.heatMax ?? '')}" placeholder="${defs.max}">
+              <div class="field">
+                <label>Warm / Hot</label>
+                <div style="display:flex;gap:6px;align-items:center">
+                  <input type="color" id="w-heat-warm" value="${warmCol}" style="width:28px;height:24px;padding:1px;border-radius:4px;border:1px solid var(--st-border)" title="Warm Mid Color">
+                  <input type="color" id="w-heat-hot" value="${hotCol}" style="width:28px;height:24px;padding:1px;border-radius:4px;border:1px solid var(--st-border)" title="Peak Hot Color">
                 </div>
               </div>
-              <div class="heat-preview-bar" style="background:linear-gradient(90deg, ${coolCol}, ${warmCol}, ${hotCol})"></div>
-              <div class="grid-2">
-                <div class="field">
-                  <label>Transition</label>
-                  <select id="w-heat-mode">
-                    <option value="gradient" ${(opts.heatMode || 'gradient') === 'gradient' ? 'selected' : ''}>Smooth Blend</option>
-                    <option value="stepped" ${opts.heatMode === 'stepped' ? 'selected' : ''}>Stepped Zones</option>
-                  </select>
-                </div>
-                <div class="field">
-                  <label>Warm / Hot</label>
-                  <div style="display:flex;gap:6px;align-items:center">
-                    <input type="color" id="w-heat-warm" value="${warmCol}" style="width:28px;height:24px;padding:1px;border-radius:4px;border:1px solid var(--st-border)" title="Warm Mid Color">
-                    <input type="color" id="w-heat-hot" value="${hotCol}" style="width:28px;height:24px;padding:1px;border-radius:4px;border:1px solid var(--st-border)" title="Peak Hot Color">
-                  </div>
-                </div>
-              </div>
-              <label style="display:flex;align-items:center;gap:7px;font-size:12px;cursor:pointer">
-                <input type="checkbox" id="w-heat-glow" ${opts.heatGlow !== 'false' ? 'checked' : ''}> Reactive Inner Card Glow
-              </label>
-            ` : ''}
+            </div>
             <label style="display:flex;align-items:center;gap:7px;font-size:12px;cursor:pointer">
-              <input type="checkbox" id="w-pulse-dot" ${opts.pulseDot === 'true' ? 'checked' : ''}> Live Pulse Indicator Dot
-            </label>
-          </div>
+              <input type="checkbox" id="w-heat-glow" ${opts.heatGlow !== 'false' ? 'checked' : ''}> Reactive Inner Card Glow
+            </label>` : ''}
+          <label style="display:flex;align-items:center;gap:7px;font-size:12px;cursor:pointer">
+            <input type="checkbox" id="w-pulse-dot" ${opts.pulseDot === 'true' ? 'checked' : ''}> Live Pulse Indicator Dot
+          </label>
         </div>
-      `;
-    }
-  } else if (state.inspectorMode === 'add') {
+      </div>
+    `;
+  } else if (popState.kind === 'add') {
     const cats = [['all', 'All'], ['compute', 'Compute'], ['system', 'System'], ['utility', 'Utility']];
-    widgetPaneHtml = `
-      <div style="display:flex;flex-direction:column;gap:10px">
-        <input type="text" id="widget-search-input" placeholder="Search 19 widgets..." value="${escapeHtml(state.widgetSearch)}">
-        <div class="filter-pills" style="margin-bottom:0">
-          ${cats.map(([cid, cname]) => `<button class="filter-pill ${state.widgetCategory === cid ? 'active' : ''}" data-wcat="${cid}" style="padding:3px 9px;font-size:11.5px">${cname}</button>`).join('')}
-        </div>
-        <div class="widget-chip-grid" id="widget-chip-grid">
-          ${filteredCatalog.map(w => `
-            <button class="widget-chip" data-add-type="${w.type}" title="${escapeHtml(w.desc)}">
-              <strong>${escapeHtml(w.label)}</strong>
-              <span>${escapeHtml(w.desc)}</span>
-            </button>`).join('')}
-        </div>
-      </div>`;
-  } else {
-    widgetPaneHtml = `
+    const filteredCatalog = WIDGET_CATALOG.filter(w => {
+      const catOk = state.widgetCategory === 'all' || w.category === state.widgetCategory;
+      if (!catOk) return false;
+      if (!state.widgetSearch) return true;
+      const q = state.widgetSearch.toLowerCase();
+      return `${w.label} ${w.desc} ${w.type}`.toLowerCase().includes(q);
+    });
+    headTitle = popState.col && popState.row
+      ? `Add Widget at Col ${popState.col}, Row ${popState.row}`
+      : `Add Widget (${WIDGET_CATALOG.length})`;
+    bodyHtml = `
+      <input type="text" id="widget-search-input" placeholder="Search ${WIDGET_CATALOG.length} widgets..." value="${escapeHtml(state.widgetSearch)}">
+      <div class="filter-pills" style="margin-bottom:0">
+        ${cats.map(([cid, cname]) => `<button class="filter-pill ${state.widgetCategory === cid ? 'active' : ''}" data-wcat="${cid}" style="padding:3px 9px;font-size:11.5px">${cname}</button>`).join('')}
+      </div>
+      <div class="widget-chip-grid" id="widget-chip-grid">
+        ${filteredCatalog.map(w => `
+          <button class="widget-chip" data-add-type="${w.type}" title="${escapeHtml(w.desc)}">
+            <strong>${escapeHtml(w.label)}</strong>
+            <span>${escapeHtml(w.desc)}</span>
+          </button>`).join('')}
+      </div>
+    `;
+  } else if (popState.kind === 'grid') {
+    headTitle = `Page Grid & Layout`;
+    bodyHtml = `
       <div class="insp-group">
-        <div class="insp-group-title"><span>Page Name &amp; Canvas Grid</span></div>
         <div class="field">
           <label>Page Name</label>
           <input type="text" id="prof-name" value="${escapeHtml(prof.name)}" placeholder="Page name">
         </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <div class="grid-2">
           <div class="field"><label>Columns</label><input type="number" id="prof-cols" min="2" max="24" value="${prof.columns}"></div>
           <div class="field"><label>Rows</label><input type="number" id="prof-rows" min="2" max="24" value="${prof.rows}"></div>
           <div class="field"><label>Widget Gap (px)</label><input type="number" id="prof-gap" min="0" max="40" value="${prof.gap}"></div>
           <div class="field"><label>Outer Margin (px)</label><input type="number" id="prof-pad" min="0" max="48" value="${prof.padding}"></div>
         </div>
       </div>
+    `;
+  } else if (popState.kind === 'theme') {
+    const th = prof.theme;
+    headTitle = `Theme & Media (${escapeHtml(prof.name)})`;
+    bodyHtml = `
       <div class="insp-group">
-        <div class="insp-group-title"><span>Canvas Tips</span></div>
-        <div style="font-size:11.5px;color:var(--st-muted);line-height:1.5">
-          • Drag any widget card to reposition it.<br>
-          • Drag the bottom-right handle to resize.<br>
-          • Arrow keys nudge by 1 grid cell; Ctrl+D clones; Ctrl+Z undoes; Del removes.
+        <div class="field">
+          <label>Backdrop Engine</label>
+          <select id="th-bg-type">
+            <option value="aurora" ${th.backgroundType === 'aurora' ? 'selected' : ''}>Aurora Mesh (Animated)</option>
+            <option value="cyber" ${th.backgroundType === 'cyber' ? 'selected' : ''}>Cyber Horizon Grid (Animated)</option>
+            <option value="starfield" ${th.backgroundType === 'starfield' ? 'selected' : ''}>Deep Space Starfield (Animated)</option>
+            <option value="matrix" ${th.backgroundType === 'matrix' ? 'selected' : ''}>Matrix Digital Rain (Animated)</option>
+            <option value="particles" ${th.backgroundType === 'particles' ? 'selected' : ''}>Bokeh Particle Mesh (Animated)</option>
+            <option value="waves" ${th.backgroundType === 'waves' ? 'selected' : ''}>Liquid Neon Waves (Animated)</option>
+            <option value="pulse" ${th.backgroundType === 'pulse' ? 'selected' : ''}>Sonar Pulse Rings (Animated)</option>
+            <option value="gradient" ${th.backgroundType === 'gradient' ? 'selected' : ''}>Dynamic Glow Gradient</option>
+            <option value="solid" ${th.backgroundType === 'solid' ? 'selected' : ''}>Pure Solid Color (OLED Clean)</option>
+            <option value="media" ${th.backgroundType === 'media' ? 'selected' : ''}>Custom Image / GIF / MP4 Video</option>
+          </select>
         </div>
-      </div>`;
+
+        <div id="th-media-controls" style="display:${th.backgroundType === 'media' ? 'flex' : 'none'};flex-direction:column;gap:8px;padding:10px;border-radius:6px;background:rgba(255,255,255,0.03);border:1px solid var(--st-border)">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+            <span style="font-size:12px;color:var(--st-muted);overflow:hidden;text-overflow:ellipsis">${th.backgroundMediaFile ? escapeHtml(th.backgroundMediaFile) : 'No file selected'}</span>
+            <button class="btn btn-sm btn-primary" id="btn-pick-media">Browse Media</button>
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label>Media Opacity (<span id="lbl-media-op">${Math.round((th.backgroundMediaOpacity ?? 0.65) * 100)}%</span>)</label>
+              <input type="range" id="th-media-op" min="0.1" max="1" step="0.05" value="${th.backgroundMediaOpacity ?? 0.65}">
+            </div>
+            <div class="field">
+              <label>Media Blur (<span id="lbl-media-blur">${th.backgroundBlur ?? 0}px</span>)</label>
+              <input type="range" id="th-media-blur" min="0" max="24" step="1" value="${th.backgroundBlur ?? 0}">
+            </div>
+            <div class="field">
+              <label>Loop Mode</label>
+              <select id="th-media-loop">
+                <option value="loop" ${(th.backgroundMediaLoopMode || 'loop') === 'loop' ? 'selected' : ''}>Seamless Loop</option>
+                <option value="boomerang" ${th.backgroundMediaLoopMode === 'boomerang' ? 'selected' : ''}>Boomerang (Fwd / Rev)</option>
+                <option value="once" ${th.backgroundMediaLoopMode === 'once' ? 'selected' : ''}>Play Once</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Scaling</label>
+              <select id="th-media-fit">
+                <option value="cover" ${(th.backgroundMediaFit || 'cover') === 'cover' ? 'selected' : ''}>Cover (Fill)</option>
+                <option value="contain" ${th.backgroundMediaFit === 'contain' ? 'selected' : ''}>Contain (Fit)</option>
+                <option value="fill" ${th.backgroundMediaFit === 'fill' ? 'selected' : ''}>Stretch</option>
+              </select>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:1.4fr 0.8fr 0.8fr;gap:8px;align-items:end">
+            <div class="field">
+              <label>Speed (<span id="lbl-media-speed">${(th.backgroundMediaSpeed ?? 1.0).toFixed(2)}×</span>)</label>
+              <input type="range" id="th-media-speed" min="0.25" max="2.0" step="0.05" value="${th.backgroundMediaSpeed ?? 1.0}">
+            </div>
+            <div class="field"><label>Start (s)</label><input type="number" id="th-media-start" min="0" step="0.5" value="${th.backgroundMediaStartSec ?? 0}"></div>
+            <div class="field"><label>End (s)</label><input type="number" id="th-media-end" min="0" step="0.5" value="${th.backgroundMediaEndSec ?? 0}"></div>
+          </div>
+          <div style="display:flex;gap:8px">
+            <button class="btn btn-sm" id="btn-media-rewind">${ICONS.rewind} Rewind</button>
+            <button class="btn btn-sm" id="btn-media-playpause">${th.backgroundMediaPaused ? `${ICONS.play} Resume` : `${ICONS.pause} Pause`}</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label>Primary Accent</label>
+          <div class="swatch-row">
+            ${ACCENT_SWATCHES.map(c => `<div class="swatch ${th.accentColor.toLowerCase() === c ? 'active' : ''}" data-accent="${c}" style="background:${c}"></div>`).join('')}
+            <input type="color" id="th-accent" value="${th.accentColor}" style="width:26px;height:22px;padding:1px;border-radius:4px;border:1px solid var(--st-border);background:transparent;cursor:pointer">
+          </div>
+        </div>
+
+        <div class="color-chip-grid">
+          <label class="color-chip-btn">
+            <input type="color" id="th-secondary" value="${th.secondaryColor}">
+            <div class="color-chip-meta"><span>Secondary</span><code id="hex-secondary">${escapeHtml(th.secondaryColor)}</code></div>
+          </label>
+          <label class="color-chip-btn">
+            <input type="color" id="th-text-color" value="${th.textColor || '#f8fafc'}">
+            <div class="color-chip-meta"><span>Font Color</span><code id="hex-text-color">${escapeHtml(th.textColor || '#f8fafc')}</code></div>
+          </label>
+          <label class="color-chip-btn">
+            <input type="color" id="th-bg-color" value="${th.backgroundColor}">
+            <div class="color-chip-meta"><span>Base</span><code id="hex-bg-color">${escapeHtml(th.backgroundColor)}</code></div>
+          </label>
+          <label class="color-chip-btn">
+            <input type="color" id="th-bg-sec" value="${th.backgroundSecondary || '#0f172a'}">
+            <div class="color-chip-meta"><span>Shade</span><code id="hex-bg-sec">${escapeHtml(th.backgroundSecondary || '#0f172a')}</code></div>
+          </label>
+        </div>
+      </div>
+
+      <div class="insp-group">
+        <div class="grid-2">
+          <div class="field">
+            <label>Widget Card Style</label>
+            <select id="th-card-style">
+              <option value="glass" ${th.cardStyle === 'glass' ? 'selected' : ''}>Frosted Glass</option>
+              <option value="neon" ${th.cardStyle === 'neon' ? 'selected' : ''}>Neon Rim Glow</option>
+              <option value="solid" ${th.cardStyle === 'solid' ? 'selected' : ''}>Matte Solid Dark</option>
+              <option value="minimal" ${th.cardStyle === 'minimal' ? 'selected' : ''}>Minimal Borderless</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Global Font Family</label>
+            <select id="th-font-family">
+              ${FONT_OPTIONS.map(f => `<option value="${escapeHtml(f.value)}" ${th.fontFamily === f.value ? 'selected' : ''}>${escapeHtml(f.label)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field">
+            <label>Card Opacity (<span id="lbl-card-op">${Math.round((th.cardOpacity ?? 0.56) * 100)}%</span>)</label>
+            <input type="range" id="th-card-op" min="0.1" max="0.95" step="0.02" value="${th.cardOpacity ?? 0.56}">
+          </div>
+          <div class="field">
+            <label>Corner Radius (<span id="lbl-radius">${th.cornerRadius ?? 18}px</span>)</label>
+            <input type="range" id="th-radius" min="0" max="32" step="1" value="${th.cornerRadius ?? 18}">
+          </div>
+          <div class="field">
+            <label>Global Text Size (<span id="lbl-text-scale">${(th.textScale ?? 1.0).toFixed(2)}×</span>)</label>
+            <input type="range" id="th-text-scale" min="0.75" max="2.0" step="0.05" value="${th.textScale ?? 1.0}">
+          </div>
+          <div class="field">
+            <label>Animation Speed (<span id="lbl-anim-speed">${(th.animationIntensity ?? 1.0).toFixed(1)}×</span>)</label>
+            <input type="range" id="th-anim-speed" min="0.1" max="2.5" step="0.1" value="${th.animationIntensity ?? 1.0}">
+          </div>
+          <div class="field">
+            <label>Brightness (<span id="lbl-brightness">${Math.round((th.brightness ?? 1.0) * 100)}%</span>)</label>
+            <input type="range" id="th-brightness" min="0.2" max="1.0" step="0.05" value="${th.brightness ?? 1.0}">
+          </div>
+          <div class="field">
+            <label>Canvas FPS Cap</label>
+            <select id="th-fps-cap">
+              <option value="60" ${(th.animationFpsCap ?? 30) === 60 ? 'selected' : ''}>60 FPS (Smooth)</option>
+              <option value="30" ${(th.animationFpsCap ?? 30) === 30 ? 'selected' : ''}>30 FPS (Balanced)</option>
+              <option value="15" ${(th.animationFpsCap ?? 30) === 15 ? 'selected' : ''}>15 FPS (Low GPU)</option>
+              <option value="0" ${(th.animationFpsCap ?? 30) === 0 ? 'selected' : ''}>Static (0% GPU)</option>
+            </select>
+          </div>
+        </div>
+        <div class="toggle-row" style="padding:4px 0 0">
+          <div class="toggle-info">
+            <strong>OLED Pixel Shift Protection</strong>
+            <span>Subtly shifts widgets ±1px every minute on the live display</span>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="th-oled-shift" ${th.oledPixelShift ? 'checked' : ''}>
+            <span class="slider"></span>
+          </label>
+        </div>
+      </div>
+    `;
   }
 
-  insp.innerHTML = `
-    <div class="insp-mode-bar">
-      <button class="insp-mode-btn ${state.inspectorMode === 'widget' ? 'active' : ''}" data-imode="widget">Widget</button>
-      <button class="insp-mode-btn ${state.inspectorMode === 'add' ? 'active' : ''}" data-imode="add">+ Add (${WIDGET_CATALOG.length})</button>
-      <button class="insp-mode-btn ${state.inspectorMode === 'grid' ? 'active' : ''}" data-imode="grid">Grid</button>
+  pop.innerHTML = `
+    <div class="studio-popover-head">
+      <strong>${headTitle}</strong>
+      <div style="display:flex;align-items:center;gap:4px">${headActions}</div>
     </div>
-    ${widgetPaneHtml}
+    <div class="studio-popover-body">${bodyHtml}</div>
   `;
+
+  positionStudioPopover(pop, popState);
 
   const syncPreview = (immediate = false) => {
     scheduleSave(immediate);
@@ -2008,66 +2412,170 @@ function renderInspector() {
     });
   };
 
-  insp.querySelectorAll('[data-imode]').forEach(btn => {
+  document.getElementById('btn-pop-close')?.addEventListener('click', closeStudioPopover);
+  document.getElementById('btn-pop-full-widget')?.addEventListener('click', () => {
+    state.studioPopover = { ...popState, kind: 'widget' };
+    renderStudioPopover();
+  });
+
+  pop.querySelectorAll('[data-field-region]').forEach(btn => {
     btn.onclick = () => {
-      state.inspectorMode = btn.dataset.imode;
-      renderInspector();
+      state.studioPopover = { ...popState, fieldRegion: btn.dataset.fieldRegion };
+      renderStudioPopover();
     };
   });
 
-  document.getElementById('btn-jump-add')?.addEventListener('click', () => { state.inspectorMode = 'add'; renderInspector(); });
-  document.getElementById('btn-jump-grid')?.addEventListener('click', () => { state.inspectorMode = 'grid'; renderInspector(); });
-
-  const clampWidgetsToGrid = () => {
-    for (const w of prof.widgets) {
-      w.colSpan = Math.max(1, Math.min(prof.columns, w.colSpan));
-      w.rowSpan = Math.max(1, Math.min(prof.rows, w.rowSpan));
-      w.col = Math.max(1, Math.min(prof.columns - w.colSpan + 1, w.col));
-      w.row = Math.max(1, Math.min(prof.rows - w.rowSpan + 1, w.row));
-    }
-  };
-
-  document.getElementById('prof-name')?.addEventListener('input', (e) => { prof.name = e.target.value; syncPreview(); });
-  document.getElementById('prof-cols')?.addEventListener('change', (e) => { pushUndo(prof); prof.columns = Math.max(2, Number(e.target.value) || 6); clampWidgetsToGrid(); syncPreview(true); });
-  document.getElementById('prof-rows')?.addEventListener('change', (e) => { pushUndo(prof); prof.rows = Math.max(2, Number(e.target.value) || 10); clampWidgetsToGrid(); syncPreview(true); });
-  document.getElementById('prof-gap')?.addEventListener('change', (e) => { pushUndo(prof); prof.gap = Math.max(0, Number(e.target.value) || 0); syncPreview(true); });
-  document.getElementById('prof-pad')?.addEventListener('change', (e) => { pushUndo(prof); prof.padding = Math.max(0, Number(e.target.value) || 0); syncPreview(true); });
-
-  insp.querySelectorAll('[data-wcat]').forEach(btn => {
-    btn.onclick = () => {
-      state.widgetCategory = btn.dataset.wcat;
-      renderInspector();
-    };
-  });
-
-  document.getElementById('widget-search-input')?.addEventListener('input', (e) => {
-    state.widgetSearch = e.target.value;
-    const grid = document.getElementById('widget-chip-grid');
-    if (grid) {
-      const items = WIDGET_CATALOG.filter(w => {
-        const catOk = state.widgetCategory === 'all' || w.category === state.widgetCategory;
-        if (!catOk) return false;
-        if (!state.widgetSearch) return true;
-        const q = state.widgetSearch.toLowerCase();
-        return `${w.label} ${w.desc} ${w.type}`.toLowerCase().includes(q);
-      });
-      grid.innerHTML = items.map(w => `
-        <button class="widget-chip" data-add-type="${w.type}" title="${escapeHtml(w.desc)}">
-          <strong>${escapeHtml(w.label)}</strong>
-          <span>${escapeHtml(w.desc)}</span>
-        </button>`).join('');
-      bindAddWidgetButtons(insp, prof, rawSensors, syncPreview);
-    }
-  });
-
-  insp.querySelectorAll('[data-itab]').forEach(btn => {
+  pop.querySelectorAll('[data-itab]').forEach(btn => {
     btn.onclick = () => {
       state.inspectorTab = btn.dataset.itab;
-      renderInspector();
+      renderStudioPopover();
     };
   });
 
-  if (selected && state.inspectorMode === 'widget') {
+  if (popState.kind === 'grid') {
+    const clampWidgetsToGrid = () => {
+      for (const w of prof.widgets) {
+        w.colSpan = Math.max(1, Math.min(prof.columns, w.colSpan));
+        w.rowSpan = Math.max(1, Math.min(prof.rows, w.rowSpan));
+        w.col = Math.max(1, Math.min(prof.columns - w.colSpan + 1, w.col));
+        w.row = Math.max(1, Math.min(prof.rows - w.rowSpan + 1, w.row));
+      }
+    };
+    document.getElementById('prof-name')?.addEventListener('input', (e) => { prof.name = e.target.value; syncPreview(); });
+    document.getElementById('prof-cols')?.addEventListener('change', (e) => { pushUndo(prof); prof.columns = Math.max(2, Number(e.target.value) || 6); clampWidgetsToGrid(); syncPreview(true); renderEditorTab(); });
+    document.getElementById('prof-rows')?.addEventListener('change', (e) => { pushUndo(prof); prof.rows = Math.max(2, Number(e.target.value) || 10); clampWidgetsToGrid(); syncPreview(true); renderEditorTab(); });
+    document.getElementById('prof-gap')?.addEventListener('change', (e) => { pushUndo(prof); prof.gap = Math.max(0, Number(e.target.value) || 0); syncPreview(true); });
+    document.getElementById('prof-pad')?.addEventListener('change', (e) => { pushUndo(prof); prof.padding = Math.max(0, Number(e.target.value) || 0); syncPreview(true); });
+  }
+
+  if (popState.kind === 'add') {
+    pop.querySelectorAll('[data-wcat]').forEach(btn => {
+      btn.onclick = () => {
+        state.widgetCategory = btn.dataset.wcat;
+        renderStudioPopover();
+      };
+    });
+    document.getElementById('widget-search-input')?.addEventListener('input', (e) => {
+      state.widgetSearch = e.target.value;
+      const grid = document.getElementById('widget-chip-grid');
+      if (grid) {
+        const items = WIDGET_CATALOG.filter(w => {
+          const catOk = state.widgetCategory === 'all' || w.category === state.widgetCategory;
+          if (!catOk) return false;
+          if (!state.widgetSearch) return true;
+          const q = state.widgetSearch.toLowerCase();
+          return `${w.label} ${w.desc} ${w.type}`.toLowerCase().includes(q);
+        });
+        grid.innerHTML = items.map(w => `
+          <button class="widget-chip" data-add-type="${w.type}" title="${escapeHtml(w.desc)}">
+            <strong>${escapeHtml(w.label)}</strong>
+            <span>${escapeHtml(w.desc)}</span>
+          </button>`).join('');
+        bindAddWidgetButtons(pop, prof, rawSensors, syncPreview, popState);
+      }
+    });
+    bindAddWidgetButtons(pop, prof, rawSensors, syncPreview, popState);
+  }
+
+  if (popState.kind === 'theme') {
+    const th = prof.theme;
+    const pushTheme = (immediate = false) => syncPreview(immediate);
+    document.getElementById('th-bg-type').onchange = (e) => { th.backgroundType = e.target.value; pushTheme(true); renderStudioPopover(); };
+    document.getElementById('btn-pick-media')?.addEventListener('click', () => postHost({ type: 'pickBackgroundMedia' }));
+    document.getElementById('th-media-op')?.addEventListener('input', (e) => {
+      th.backgroundMediaOpacity = Number(e.target.value);
+      document.getElementById('lbl-media-op').textContent = `${Math.round(th.backgroundMediaOpacity * 100)}%`;
+      pushTheme();
+    });
+    document.getElementById('th-media-blur')?.addEventListener('input', (e) => {
+      th.backgroundBlur = Number(e.target.value);
+      document.getElementById('lbl-media-blur').textContent = `${th.backgroundBlur}px`;
+      pushTheme();
+    });
+    document.getElementById('th-media-loop')?.addEventListener('change', (e) => { th.backgroundMediaLoopMode = e.target.value; pushTheme(true); });
+    document.getElementById('th-media-fit')?.addEventListener('change', (e) => { th.backgroundMediaFit = e.target.value; pushTheme(true); });
+    document.getElementById('th-media-speed')?.addEventListener('input', (e) => {
+      th.backgroundMediaSpeed = Number(e.target.value);
+      document.getElementById('lbl-media-speed').textContent = `${th.backgroundMediaSpeed.toFixed(2)}×`;
+      pushTheme();
+    });
+    document.getElementById('th-media-start')?.addEventListener('change', (e) => {
+      th.backgroundMediaStartSec = Math.max(0, Number(e.target.value) || 0);
+      th.backgroundMediaSeekNonce = (th.backgroundMediaSeekNonce || 0) + 1;
+      pushTheme(true);
+    });
+    document.getElementById('th-media-end')?.addEventListener('change', (e) => {
+      th.backgroundMediaEndSec = Math.max(0, Number(e.target.value) || 0);
+      pushTheme(true);
+    });
+    document.getElementById('btn-media-rewind')?.addEventListener('click', () => {
+      th.backgroundMediaSeekNonce = (th.backgroundMediaSeekNonce || 0) + 1;
+      th.backgroundMediaPaused = false;
+      pushTheme(true);
+      const pp = document.getElementById('btn-media-playpause');
+      if (pp) pp.innerHTML = `${ICONS.pause} Pause`;
+    });
+    document.getElementById('btn-media-playpause')?.addEventListener('click', (e) => {
+      th.backgroundMediaPaused = !th.backgroundMediaPaused;
+      e.currentTarget.innerHTML = th.backgroundMediaPaused ? `${ICONS.play} Resume` : `${ICONS.pause} Pause`;
+      pushTheme(true);
+    });
+    pop.querySelectorAll('[data-accent]').forEach(el => {
+      el.onclick = () => { th.accentColor = el.dataset.accent; pushTheme(true); renderStudioPopover(); };
+    });
+    document.getElementById('th-accent').oninput = (e) => { th.accentColor = e.target.value; pushTheme(); };
+    document.getElementById('th-secondary').oninput = (e) => {
+      th.secondaryColor = e.target.value;
+      document.getElementById('hex-secondary').textContent = th.secondaryColor;
+      pushTheme();
+    };
+    document.getElementById('th-text-color').oninput = (e) => {
+      th.textColor = e.target.value;
+      document.getElementById('hex-text-color').textContent = th.textColor;
+      pushTheme();
+    };
+    document.getElementById('th-bg-color').oninput = (e) => {
+      th.backgroundColor = e.target.value;
+      document.getElementById('hex-bg-color').textContent = th.backgroundColor;
+      pushTheme();
+    };
+    document.getElementById('th-bg-sec').oninput = (e) => {
+      th.backgroundSecondary = e.target.value;
+      document.getElementById('hex-bg-sec').textContent = th.backgroundSecondary;
+      pushTheme();
+    };
+    document.getElementById('th-card-style').onchange = (e) => { th.cardStyle = e.target.value; pushTheme(true); };
+    document.getElementById('th-font-family').onchange = (e) => { th.fontFamily = e.target.value; pushTheme(true); };
+    document.getElementById('th-oled-shift').onchange = (e) => { th.oledPixelShift = e.target.checked; pushTheme(true); };
+    document.getElementById('th-card-op').oninput = (e) => {
+      th.cardOpacity = Number(e.target.value);
+      document.getElementById('lbl-card-op').textContent = `${Math.round(th.cardOpacity * 100)}%`;
+      pushTheme();
+    };
+    document.getElementById('th-radius').oninput = (e) => {
+      th.cornerRadius = Number(e.target.value);
+      document.getElementById('lbl-radius').textContent = `${th.cornerRadius}px`;
+      pushTheme();
+    };
+    document.getElementById('th-text-scale').oninput = (e) => {
+      th.textScale = Number(e.target.value);
+      document.getElementById('lbl-text-scale').textContent = `${th.textScale.toFixed(2)}×`;
+      pushTheme();
+    };
+    document.getElementById('th-anim-speed').oninput = (e) => {
+      th.animationIntensity = Number(e.target.value);
+      document.getElementById('lbl-anim-speed').textContent = `${th.animationIntensity.toFixed(1)}×`;
+      pushTheme();
+    };
+    document.getElementById('th-brightness').oninput = (e) => {
+      th.brightness = Number(e.target.value);
+      document.getElementById('lbl-brightness').textContent = `${Math.round(th.brightness * 100)}%`;
+      pushTheme();
+    };
+    document.getElementById('th-fps-cap').onchange = (e) => { th.animationFpsCap = Number(e.target.value); pushTheme(true); };
+  }
+
+  if (selected && (popState.kind === 'widget' || popState.kind === 'field')) {
     selected.options = selected.options || {};
     document.getElementById('w-type-select')?.addEventListener('change', (e) => {
       const nextType = e.target.value;
@@ -2077,11 +2585,12 @@ function renderInspector() {
       if (!newSpec) return;
 
       pushUndo(prof);
-      const oldDefaultTitle = oldSpec ? oldSpec.label.split(' ')[0].toLowerCase() : '';
+      const oldDefaults = DEFAULT_TITLES_BY_TYPE[selected.type] || [];
       const curTitle = (selected.title || '').trim().toLowerCase();
-      if (!curTitle || (oldSpec && (curTitle === oldDefaultTitle || curTitle === oldSpec.label.toLowerCase()))) {
-        selected.title = newSpec.label.split(' ')[0];
+      if (!curTitle || oldDefaults.includes(curTitle) || (oldSpec && curTitle === oldSpec.label.toLowerCase())) {
+        selected.title = defaultWidgetTitle(newSpec);
       }
+      selected.customSubtext = null;
 
       const typeOnlyKeys = [
         'clockFormatOverride', 'dateFormat', 'utcOffsetHours', 'showSeconds', 'showAmPm', 'smoothSweep',
@@ -2102,20 +2611,21 @@ function renderInspector() {
       }
 
       syncPreview(true);
-      renderInspector();
+      renderStudioPopover();
       showToast(`Switched widget to ${newSpec.label}`);
     });
-    document.getElementById('w-title').oninput = (e) => { selected.title = e.target.value; syncPreview(); };
-    document.getElementById('w-subtext').oninput = (e) => { selected.customSubtext = e.target.value || null; syncPreview(); };
-    document.getElementById('w-variant').onchange = (e) => { selected.variant = e.target.value; syncPreview(true); renderInspector(); };
-    document.getElementById('w-card-style').onchange = (e) => { selected.cardStyleOverride = e.target.value || null; syncPreview(true); };
-    document.getElementById('w-font').onchange = (e) => { selected.fontFamily = e.target.value || null; syncPreview(true); };
-    document.getElementById('w-text-scale').oninput = (e) => {
+    document.getElementById('w-title')?.addEventListener('input', (e) => { selected.title = e.target.value; syncPreview(); });
+    document.getElementById('w-subtext')?.addEventListener('input', (e) => { selected.customSubtext = e.target.value || null; syncPreview(); });
+    document.getElementById('w-variant')?.addEventListener('change', (e) => { selected.variant = e.target.value; syncPreview(true); renderStudioPopover(); });
+    document.getElementById('w-card-style')?.addEventListener('change', (e) => { selected.cardStyleOverride = e.target.value || null; syncPreview(true); });
+    document.getElementById('w-font')?.addEventListener('change', (e) => { selected.fontFamily = e.target.value || null; syncPreview(true); });
+    document.getElementById('w-text-scale')?.addEventListener('input', (e) => {
       selected.textScale = Number(e.target.value);
-      document.getElementById('w-scale-val').textContent = `${selected.textScale.toFixed(2)}×`;
+      const el = document.getElementById('w-scale-val');
+      if (el) el.textContent = `${selected.textScale.toFixed(2)}×`;
       syncPreview();
-    };
-    insp.querySelectorAll('[data-scale-opt]').forEach(rng => {
+    });
+    pop.querySelectorAll('[data-scale-opt]').forEach(rng => {
       rng.oninput = () => {
         const key = rng.dataset.scaleOpt;
         const val = Number(rng.value);
@@ -2125,16 +2635,16 @@ function renderInspector() {
         syncPreview();
       };
     });
-    document.getElementById('w-scales-reset').onclick = () => {
+    document.getElementById('w-scales-reset')?.addEventListener('click', () => {
       selected.textScale = null;
       delete selected.options.scaleHeader;
       delete selected.options.scaleValue;
       delete selected.options.scaleSub;
       delete selected.options.scaleMeta;
       syncPreview(true);
-      renderInspector();
-    };
-    insp.querySelectorAll('[data-w-opt]').forEach(inp => {
+      renderStudioPopover();
+    });
+    pop.querySelectorAll('[data-w-opt]').forEach(inp => {
       inp.oninput = () => {
         const key = inp.dataset.wOpt;
         if (inp.value) selected.options[key] = inp.value;
@@ -2142,19 +2652,19 @@ function renderInspector() {
         syncPreview();
       };
     });
-    insp.querySelectorAll('[data-w-opt-sel]').forEach(sel => {
+    pop.querySelectorAll('[data-w-opt-sel]').forEach(sel => {
       sel.onchange = () => {
         const key = sel.dataset.wOptSel;
         if (sel.value !== '') selected.options[key] = sel.value;
         else delete selected.options[key];
         syncPreview(true);
-        if (key === 'primarySensorId' || key === 'heatSensorId') renderInspector();
+        if (key === 'primarySensorId' || key === 'heatSensorId') renderStudioPopover();
       };
     });
     document.getElementById('w-subbar-toggle')?.addEventListener('change', (e) => {
       selected.options.subBarEnabled = e.target.checked ? 'true' : 'false';
       syncPreview(true);
-      renderInspector();
+      renderStudioPopover();
     });
     document.getElementById('w-reset-peaks')?.addEventListener('click', () => {
       state.renderer?.resetPeaks();
@@ -2162,7 +2672,7 @@ function renderInspector() {
       syncPreview();
       showToast('Session peaks reset');
     });
-    insp.querySelectorAll('[data-w-opt-chk]').forEach(chk => {
+    pop.querySelectorAll('[data-w-opt-chk]').forEach(chk => {
       chk.onchange = () => {
         const key = chk.dataset.wOptChk;
         const defOn = chk.dataset.def === '1';
@@ -2176,8 +2686,7 @@ function renderInspector() {
         syncPreview(true);
       };
     });
-
-    insp.querySelectorAll('[data-sensor-picker]').forEach(btn => {
+    pop.querySelectorAll('[data-sensor-picker]').forEach(btn => {
       btn.onclick = (e) => {
         e.stopPropagation();
         const key = btn.dataset.optKey;
@@ -2191,12 +2700,12 @@ function renderInspector() {
             else delete selected.options[key];
           }
           syncPreview(true);
-          renderInspector();
+          renderStudioPopover();
         });
       };
     });
-    document.getElementById('w-show-header').onchange = (e) => { selected.showHeader = e.target.checked; syncPreview(true); };
-    document.getElementById('w-show-footer').onchange = (e) => { selected.showFooter = e.target.checked; syncPreview(true); };
+    document.getElementById('w-show-header')?.addEventListener('change', (e) => { selected.showHeader = e.target.checked; syncPreview(true); });
+    document.getElementById('w-show-footer')?.addEventListener('change', (e) => { selected.showFooter = e.target.checked; syncPreview(true); });
     document.getElementById('w-weather-unit')?.addEventListener('change', (e) => {
       state.config.weatherTemperatureUnit = e.target.value;
       scheduleSave(true);
@@ -2210,11 +2719,11 @@ function renderInspector() {
         state.config.weatherLon = null;
         state.weatherStatus = 'Using Auto IP location';
         scheduleSave(true);
-        renderInspector();
+        renderStudioPopover();
         return;
       }
       state.weatherStatus = 'Looking up city...';
-      renderInspector();
+      renderStudioPopover();
       postHost({ type: 'searchWeatherCity', query: q });
     });
     document.getElementById('w-weather-city-auto')?.addEventListener('click', () => {
@@ -2223,31 +2732,31 @@ function renderInspector() {
       state.config.weatherLon = null;
       state.weatherStatus = 'Using Auto IP location';
       scheduleSave(true);
-      renderInspector();
+      renderStudioPopover();
     });
     document.getElementById('w-audio-source')?.addEventListener('change', (e) => { state.config.audioSourceId = e.target.value; scheduleSave(true); });
     document.getElementById('w-audio-gain')?.addEventListener('input', (e) => {
       state.config.audioSensitivity = Number(e.target.value);
-      document.getElementById('w-audio-gain-lbl').textContent = `${state.config.audioSensitivity.toFixed(1)}×`;
+      const lbl = document.getElementById('w-audio-gain-lbl');
+      if (lbl) lbl.textContent = `${state.config.audioSensitivity.toFixed(1)}×`;
       scheduleSave();
     });
-    document.getElementById('w-accent').oninput = (e) => { selected.accentOverride = e.target.value; syncPreview(); };
-    document.getElementById('w-accent-reset').onclick = () => { selected.accentOverride = null; syncPreview(true); renderInspector(); };
-    document.getElementById('w-text-color').oninput = (e) => { selected.textColorOverride = e.target.value; syncPreview(); };
-    document.getElementById('w-text-color-reset').onclick = () => { selected.textColorOverride = null; syncPreview(true); renderInspector(); };
-
-    document.getElementById('w-dyn-color').onchange = (e) => {
+    document.getElementById('w-accent')?.addEventListener('input', (e) => { selected.accentOverride = e.target.value; syncPreview(); });
+    document.getElementById('w-accent-reset')?.addEventListener('click', () => { selected.accentOverride = null; syncPreview(true); renderStudioPopover(); });
+    document.getElementById('w-text-color')?.addEventListener('input', (e) => { selected.textColorOverride = e.target.value; syncPreview(); });
+    document.getElementById('w-text-color-reset')?.addEventListener('click', () => { selected.textColorOverride = null; syncPreview(true); renderStudioPopover(); });
+    document.getElementById('w-dyn-color')?.addEventListener('change', (e) => {
       if (e.target.checked) selected.options.dynamicColor = 'true';
       else delete selected.options.dynamicColor;
       syncPreview(true);
-      renderInspector();
-    };
+      renderStudioPopover();
+    });
     document.getElementById('w-react-src')?.addEventListener('change', (e) => {
       selected.options.reactiveSource = e.target.value;
       delete selected.options.heatMin;
       delete selected.options.heatMax;
       syncPreview(true);
-      renderInspector();
+      renderStudioPopover();
     });
     document.getElementById('w-heat-min')?.addEventListener('input', (e) => {
       if (e.target.value !== '') selected.options.heatMin = e.target.value;
@@ -2276,13 +2785,12 @@ function renderInspector() {
       else selected.options.heatGlow = 'false';
       syncPreview(true);
     });
-    document.getElementById('w-pulse-dot').onchange = (e) => {
+    document.getElementById('w-pulse-dot')?.addEventListener('change', (e) => {
       if (e.target.checked) selected.options.pulseDot = 'true';
       else delete selected.options.pulseDot;
       syncPreview(true);
-    };
-
-    document.getElementById('btn-copy-style').onclick = () => {
+    });
+    document.getElementById('btn-copy-style')?.addEventListener('click', () => {
       state.copiedStyle = {
         cardStyleOverride: selected.cardStyleOverride || null,
         fontFamily: selected.fontFamily || null,
@@ -2305,8 +2813,8 @@ function renderInspector() {
         heatSensorId: selected.options.heatSensorId
       };
       showToast('Copied widget style');
-      renderInspector();
-    };
+      renderStudioPopover();
+    });
     document.getElementById('btn-paste-style')?.addEventListener('click', () => {
       if (!state.copiedStyle) return;
       pushUndo(prof);
@@ -2322,35 +2830,42 @@ function renderInspector() {
       }
       syncPreview(true);
       showToast('Pasted style onto widget');
-      renderInspector();
+      renderStudioPopover();
     });
-    document.getElementById('btn-dup-widget').onclick = () => duplicateWidget(prof, selected);
-    document.getElementById('btn-delete-widget').onclick = () => {
+    document.getElementById('btn-dup-widget')?.addEventListener('click', () => {
+      closeStudioPopover();
+      duplicateWidget(prof, selected);
+    });
+    document.getElementById('btn-delete-widget')?.addEventListener('click', () => {
       pushUndo(prof);
       prof.widgets = prof.widgets.filter(w => w.id !== selected.id);
       state.selectedWidgetId = null;
+      closeStudioPopover();
       syncPreview(true);
       showToast('Widget removed (Ctrl+Z to undo)');
       renderEditorTab();
-    };
+    });
   }
-
-  bindAddWidgetButtons(insp, prof, rawSensors, syncPreview);
 }
 
-function bindAddWidgetButtons(insp, prof, rawSensors, syncPreview) {
-  insp.querySelectorAll('[data-add-type]').forEach(btn => {
+function bindAddWidgetButtons(container, prof, rawSensors, syncPreview, popState) {
+  container.querySelectorAll('[data-add-type]').forEach(btn => {
     btn.onclick = () => {
       const spec = WIDGET_CATALOG.find(c => c.type === btn.dataset.addType);
       if (!spec) return;
       pushUndo(prof);
       const colSpan = Math.min(prof.columns, spec.defaultSpan[0]);
       const rowSpan = Math.min(prof.rows, spec.defaultSpan[1]);
-      const slot = findOpenSlot(prof, colSpan, rowSpan);
+      const slot = (popState?.col && popState?.row)
+        ? {
+            col: Math.max(1, Math.min(prof.columns - colSpan + 1, popState.col)),
+            row: Math.max(1, Math.min(prof.rows - rowSpan + 1, popState.row))
+          }
+        : findOpenSlot(prof, colSpan, rowSpan);
       const nw = {
         id: `w_${Date.now().toString(36)}`,
         type: spec.type,
-        title: spec.label.split(' ')[0],
+        title: defaultWidgetTitle(spec),
         col: slot.col,
         row: slot.row,
         colSpan,
@@ -2360,7 +2875,7 @@ function bindAddWidgetButtons(insp, prof, rawSensors, syncPreview) {
       };
       prof.widgets.push(nw);
       state.selectedWidgetId = nw.id;
-      state.inspectorMode = 'widget';
+      closeStudioPopover();
       syncPreview(true);
       showToast(`Added ${spec.label}`);
       renderEditorTab();
@@ -2403,333 +2918,6 @@ function findOpenSlot(prof, wSpan, hSpan) {
     }
   }
   return { col: 1, row: 1 };
-}
-
-/* ==================== TAB 4: THEME & MEDIA ==================== */
-function renderThemeTab() {
-  const prof = getActiveProfile();
-  if (!prof) return;
-  const th = prof.theme;
-  const deck = ensurePageDeck();
-
-  mainEl.innerHTML = `
-    <div class="section-head">
-      <div>
-        <h1>Theme &amp; Media</h1>
-        <p>Customize animated backdrops, GIF or MP4 playback, typography, and OLED screen protection.</p>
-      </div>
-      ${deck.length > 1 ? `
-        <div class="editor-page-pills">
-          ${deck.map((pid, idx) => {
-            const p = state.config.profiles.find(x => x.id === pid);
-            if (!p) return '';
-            return `<button class="editor-page-pill ${p.id === prof.id ? 'active' : ''}" data-th-page="${escapeHtml(p.id)}">Page ${idx + 1}: ${escapeHtml(p.name)}</button>`;
-          }).join('')}
-        </div>` : ''}
-    </div>
-
-    <div class="theme-workspace">
-      <div style="display:flex;flex-direction:column;gap:12px">
-        <div class="panel" style="display:flex;flex-direction:column;gap:12px">
-          <div class="field">
-            <label>Backdrop Engine</label>
-            <select id="th-bg-type">
-              <option value="aurora" ${th.backgroundType === 'aurora' ? 'selected' : ''}>Aurora Mesh (Animated)</option>
-              <option value="cyber" ${th.backgroundType === 'cyber' ? 'selected' : ''}>Cyber Horizon Grid (Animated)</option>
-              <option value="starfield" ${th.backgroundType === 'starfield' ? 'selected' : ''}>Deep Space Starfield (Animated)</option>
-              <option value="matrix" ${th.backgroundType === 'matrix' ? 'selected' : ''}>Matrix Digital Rain (Animated)</option>
-              <option value="particles" ${th.backgroundType === 'particles' ? 'selected' : ''}>Bokeh Particle Mesh (Animated)</option>
-              <option value="waves" ${th.backgroundType === 'waves' ? 'selected' : ''}>Liquid Neon Waves (Animated)</option>
-              <option value="pulse" ${th.backgroundType === 'pulse' ? 'selected' : ''}>Sonar Pulse Rings (Animated)</option>
-              <option value="gradient" ${th.backgroundType === 'gradient' ? 'selected' : ''}>Dynamic Glow Gradient</option>
-              <option value="solid" ${th.backgroundType === 'solid' ? 'selected' : ''}>Pure Solid Color (OLED Clean)</option>
-              <option value="media" ${th.backgroundType === 'media' ? 'selected' : ''}>Custom Image / GIF / MP4 Video</option>
-            </select>
-          </div>
-
-          <div id="th-media-controls" style="display:${th.backgroundType === 'media' ? 'flex' : 'none'};flex-direction:column;gap:10px;padding:11px;border-radius:6px;background:rgba(255,255,255,0.03);border:1px solid var(--st-border)">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-              <span style="font-size:12px;color:var(--st-muted);overflow:hidden;text-overflow:ellipsis">${th.backgroundMediaFile ? escapeHtml(th.backgroundMediaFile) : 'No file selected'}</span>
-              <button class="btn btn-sm btn-primary" id="btn-pick-media">Browse Media</button>
-            </div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-              <div class="field">
-                <label>Media Opacity (<span id="lbl-media-op">${Math.round((th.backgroundMediaOpacity ?? 0.65) * 100)}%</span>)</label>
-                <input type="range" id="th-media-op" min="0.1" max="1" step="0.05" value="${th.backgroundMediaOpacity ?? 0.65}">
-              </div>
-              <div class="field">
-                <label>Media Blur (<span id="lbl-media-blur">${th.backgroundBlur ?? 0}px</span>)</label>
-                <input type="range" id="th-media-blur" min="0" max="24" step="1" value="${th.backgroundBlur ?? 0}">
-              </div>
-            </div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-              <div class="field">
-                <label>Loop Mode</label>
-                <select id="th-media-loop">
-                  <option value="loop" ${(th.backgroundMediaLoopMode || 'loop') === 'loop' ? 'selected' : ''}>Seamless Loop</option>
-                  <option value="boomerang" ${th.backgroundMediaLoopMode === 'boomerang' ? 'selected' : ''}>Boomerang (Forward / Reverse)</option>
-                  <option value="once" ${th.backgroundMediaLoopMode === 'once' ? 'selected' : ''}>Play Once</option>
-                </select>
-              </div>
-              <div class="field">
-                <label>Scaling</label>
-                <select id="th-media-fit">
-                  <option value="cover" ${(th.backgroundMediaFit || 'cover') === 'cover' ? 'selected' : ''}>Cover (Fill)</option>
-                  <option value="contain" ${th.backgroundMediaFit === 'contain' ? 'selected' : ''}>Contain (Fit)</option>
-                  <option value="fill" ${th.backgroundMediaFit === 'fill' ? 'selected' : ''}>Stretch</option>
-                </select>
-              </div>
-            </div>
-            <div style="display:grid;grid-template-columns:1.4fr 0.8fr 0.8fr;gap:8px;align-items:end">
-              <div class="field">
-                <label>Speed (<span id="lbl-media-speed">${(th.backgroundMediaSpeed ?? 1.0).toFixed(2)}×</span>)</label>
-                <input type="range" id="th-media-speed" min="0.25" max="2.0" step="0.05" value="${th.backgroundMediaSpeed ?? 1.0}">
-              </div>
-              <div class="field"><label>Start (s)</label><input type="number" id="th-media-start" min="0" step="0.5" value="${th.backgroundMediaStartSec ?? 0}"></div>
-              <div class="field"><label>End (s, 0=Full)</label><input type="number" id="th-media-end" min="0" step="0.5" value="${th.backgroundMediaEndSec ?? 0}"></div>
-            </div>
-            <div style="display:flex;gap:8px">
-              <button class="btn btn-sm" id="btn-media-rewind">${ICONS.rewind} Rewind</button>
-              <button class="btn btn-sm" id="btn-media-playpause">${th.backgroundMediaPaused ? `${ICONS.play} Resume` : `${ICONS.pause} Pause`}</button>
-            </div>
-          </div>
-
-          <div class="field">
-            <label>Primary Accent</label>
-            <div class="swatch-row">
-              ${ACCENT_SWATCHES.map(c => `<div class="swatch ${th.accentColor.toLowerCase() === c ? 'active' : ''}" data-accent="${c}" style="background:${c}"></div>`).join('')}
-              <input type="color" id="th-accent" value="${th.accentColor}" style="width:26px;height:22px;padding:1px;border-radius:4px;border:1px solid var(--st-border);background:transparent;cursor:pointer">
-            </div>
-          </div>
-
-          <div class="color-chip-grid">
-            <label class="color-chip-btn">
-              <input type="color" id="th-secondary" value="${th.secondaryColor}">
-              <div class="color-chip-meta"><span>Secondary</span><code id="hex-secondary">${escapeHtml(th.secondaryColor)}</code></div>
-            </label>
-            <label class="color-chip-btn">
-              <input type="color" id="th-text-color" value="${th.textColor || '#f8fafc'}">
-              <div class="color-chip-meta"><span>Font Color</span><code id="hex-text-color">${escapeHtml(th.textColor || '#f8fafc')}</code></div>
-            </label>
-            <label class="color-chip-btn">
-              <input type="color" id="th-bg-color" value="${th.backgroundColor}">
-              <div class="color-chip-meta"><span>Base</span><code id="hex-bg-color">${escapeHtml(th.backgroundColor)}</code></div>
-            </label>
-            <label class="color-chip-btn">
-              <input type="color" id="th-bg-sec" value="${th.backgroundSecondary || '#0f172a'}">
-              <div class="color-chip-meta"><span>Shade</span><code id="hex-bg-sec">${escapeHtml(th.backgroundSecondary || '#0f172a')}</code></div>
-            </label>
-          </div>
-        </div>
-
-        <div class="panel" style="display:flex;flex-direction:column;gap:12px">
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-            <div class="field">
-              <label>Widget Card Style</label>
-              <select id="th-card-style">
-                <option value="glass" ${th.cardStyle === 'glass' ? 'selected' : ''}>Frosted Glassmorphism</option>
-                <option value="neon" ${th.cardStyle === 'neon' ? 'selected' : ''}>Neon Rim Glow</option>
-                <option value="solid" ${th.cardStyle === 'solid' ? 'selected' : ''}>Matte Solid Dark</option>
-                <option value="minimal" ${th.cardStyle === 'minimal' ? 'selected' : ''}>Minimal Borderless</option>
-              </select>
-            </div>
-            <div class="field">
-              <label>Global Font Family</label>
-              <select id="th-font-family">
-                ${FONT_OPTIONS.map(f => `<option value="${escapeHtml(f.value)}" ${th.fontFamily === f.value ? 'selected' : ''}>${escapeHtml(f.label)}</option>`).join('')}
-              </select>
-            </div>
-          </div>
-
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
-            <div class="field">
-              <label>Card Opacity (<span id="lbl-card-op">${Math.round((th.cardOpacity ?? 0.56) * 100)}%</span>)</label>
-              <input type="range" id="th-card-op" min="0.1" max="0.95" step="0.02" value="${th.cardOpacity ?? 0.56}">
-            </div>
-            <div class="field">
-              <label>Corner Radius (<span id="lbl-radius">${th.cornerRadius ?? 18}px</span>)</label>
-              <input type="range" id="th-radius" min="0" max="32" step="1" value="${th.cornerRadius ?? 18}">
-            </div>
-            <div class="field">
-              <label>Global Text Size (<span id="lbl-text-scale">${(th.textScale ?? 1.0).toFixed(2)}×</span>)</label>
-              <input type="range" id="th-text-scale" min="0.75" max="2.0" step="0.05" value="${th.textScale ?? 1.0}">
-            </div>
-            <div class="field">
-              <label>Animation Speed (<span id="lbl-anim-speed">${(th.animationIntensity ?? 1.0).toFixed(1)}×</span>)</label>
-              <input type="range" id="th-anim-speed" min="0.1" max="2.5" step="0.1" value="${th.animationIntensity ?? 1.0}">
-            </div>
-          </div>
-
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
-            <div class="field">
-              <label>Screen Brightness (<span id="lbl-brightness">${Math.round((th.brightness ?? 1.0) * 100)}%</span>)</label>
-              <input type="range" id="th-brightness" min="0.2" max="1.0" step="0.05" value="${th.brightness ?? 1.0}">
-            </div>
-            <div class="field">
-              <label>Canvas FPS Cap</label>
-              <select id="th-fps-cap">
-                <option value="60" ${(th.animationFpsCap ?? 30) === 60 ? 'selected' : ''}>60 FPS (Smooth)</option>
-                <option value="30" ${(th.animationFpsCap ?? 30) === 30 ? 'selected' : ''}>30 FPS (Balanced)</option>
-                <option value="15" ${(th.animationFpsCap ?? 30) === 15 ? 'selected' : ''}>15 FPS (Low GPU)</option>
-                <option value="0" ${(th.animationFpsCap ?? 30) === 0 ? 'selected' : ''}>Static (0% GPU Anim)</option>
-              </select>
-            </div>
-          </div>
-
-          <div class="toggle-row" style="padding-bottom:0">
-            <div class="toggle-info">
-              <strong>OLED Pixel Shift Protection</strong>
-              <span>Subtly shifts widgets ±1px every minute on the live display</span>
-            </div>
-            <label class="switch">
-              <input type="checkbox" id="th-oled-shift" ${th.oledPixelShift ? 'checked' : ''}>
-              <span class="slider"></span>
-            </label>
-          </div>
-        </div>
-      </div>
-
-      <div class="panel" style="padding:12px">
-        <div class="panel-head" style="margin-bottom:8px">
-          <span class="panel-title" style="font-size:12.5px">Live Scaled Preview</span>
-          <span class="panel-sub">${getPreviewTargetSize().w}×${getPreviewTargetSize().h}</span>
-        </div>
-        <div class="theme-preview-box" id="theme-preview-box">
-          <div class="preview-bezel" id="theme-preview-bezel">
-            <div class="preview-mount" id="theme-preview-mount">
-              <div class="preview-scale-root" id="theme-scale-root"></div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  `;
-
-  const scaleRoot = document.getElementById('theme-scale-root');
-  state.renderer = new SideScreenRenderer(scaleRoot, { interactive: false });
-  sizeThemePreviewBezel();
-  state.renderer.setState({ config: state.config, profile: prof, snapshot: state.snapshot });
-
-  mainEl.querySelectorAll('[data-th-page]').forEach(btn => {
-    btn.onclick = () => {
-      state.config.activeProfileId = btn.dataset.thPage;
-      state.selectedWidgetId = null;
-      scheduleSave(true);
-      renderThemeTab();
-    };
-  });
-
-  const pushThemePreview = (immediate = false) => {
-    state.renderer?.setState({ config: state.config, profile: prof });
-    scheduleSave(immediate);
-  };
-
-  document.getElementById('th-bg-type').onchange = (e) => { th.backgroundType = e.target.value; pushThemePreview(true); renderThemeTab(); };
-  document.getElementById('btn-pick-media')?.addEventListener('click', () => postHost({ type: 'pickBackgroundMedia' }));
-  document.getElementById('th-media-op')?.addEventListener('input', (e) => {
-    th.backgroundMediaOpacity = Number(e.target.value);
-    document.getElementById('lbl-media-op').textContent = `${Math.round(th.backgroundMediaOpacity * 100)}%`;
-    pushThemePreview();
-  });
-  document.getElementById('th-media-blur')?.addEventListener('input', (e) => {
-    th.backgroundBlur = Number(e.target.value);
-    document.getElementById('lbl-media-blur').textContent = `${th.backgroundBlur}px`;
-    pushThemePreview();
-  });
-  document.getElementById('th-media-loop')?.addEventListener('change', (e) => { th.backgroundMediaLoopMode = e.target.value; pushThemePreview(true); });
-  document.getElementById('th-media-fit')?.addEventListener('change', (e) => { th.backgroundMediaFit = e.target.value; pushThemePreview(true); });
-  document.getElementById('th-media-speed')?.addEventListener('input', (e) => {
-    th.backgroundMediaSpeed = Number(e.target.value);
-    document.getElementById('lbl-media-speed').textContent = `${th.backgroundMediaSpeed.toFixed(2)}×`;
-    pushThemePreview();
-  });
-  document.getElementById('th-media-start')?.addEventListener('change', (e) => {
-    th.backgroundMediaStartSec = Math.max(0, Number(e.target.value) || 0);
-    th.backgroundMediaSeekNonce = (th.backgroundMediaSeekNonce || 0) + 1;
-    pushThemePreview(true);
-  });
-  document.getElementById('th-media-end')?.addEventListener('change', (e) => {
-    th.backgroundMediaEndSec = Math.max(0, Number(e.target.value) || 0);
-    pushThemePreview(true);
-  });
-  document.getElementById('btn-media-rewind')?.addEventListener('click', () => {
-    th.backgroundMediaSeekNonce = (th.backgroundMediaSeekNonce || 0) + 1;
-    th.backgroundMediaPaused = false;
-    pushThemePreview(true);
-    const pp = document.getElementById('btn-media-playpause');
-    if (pp) pp.innerHTML = `${ICONS.pause} Pause`;
-  });
-  document.getElementById('btn-media-playpause')?.addEventListener('click', (e) => {
-    th.backgroundMediaPaused = !th.backgroundMediaPaused;
-    e.currentTarget.innerHTML = th.backgroundMediaPaused ? `${ICONS.play} Resume` : `${ICONS.pause} Pause`;
-    pushThemePreview(true);
-  });
-
-  mainEl.querySelectorAll('[data-accent]').forEach(el => {
-    el.onclick = () => { th.accentColor = el.dataset.accent; pushThemePreview(true); renderThemeTab(); };
-  });
-
-  document.getElementById('th-accent').oninput = (e) => { th.accentColor = e.target.value; pushThemePreview(); };
-  document.getElementById('th-secondary').oninput = (e) => {
-    th.secondaryColor = e.target.value;
-    document.getElementById('hex-secondary').textContent = th.secondaryColor;
-    pushThemePreview();
-  };
-  document.getElementById('th-text-color').oninput = (e) => {
-    th.textColor = e.target.value;
-    document.getElementById('hex-text-color').textContent = th.textColor;
-    pushThemePreview();
-  };
-  document.getElementById('th-bg-color').oninput = (e) => {
-    th.backgroundColor = e.target.value;
-    document.getElementById('hex-bg-color').textContent = th.backgroundColor;
-    pushThemePreview();
-  };
-  document.getElementById('th-bg-sec').oninput = (e) => {
-    th.backgroundSecondary = e.target.value;
-    document.getElementById('hex-bg-sec').textContent = th.backgroundSecondary;
-    pushThemePreview();
-  };
-  document.getElementById('th-card-style').onchange = (e) => { th.cardStyle = e.target.value; pushThemePreview(true); };
-  document.getElementById('th-font-family').onchange = (e) => { th.fontFamily = e.target.value; pushThemePreview(true); };
-  document.getElementById('th-oled-shift').onchange = (e) => { th.oledPixelShift = e.target.checked; pushThemePreview(true); };
-  document.getElementById('th-card-op').oninput = (e) => {
-    th.cardOpacity = Number(e.target.value);
-    document.getElementById('lbl-card-op').textContent = `${Math.round(th.cardOpacity * 100)}%`;
-    pushThemePreview();
-  };
-  document.getElementById('th-radius').oninput = (e) => {
-    th.cornerRadius = Number(e.target.value);
-    document.getElementById('lbl-radius').textContent = `${th.cornerRadius}px`;
-    pushThemePreview();
-  };
-  document.getElementById('th-text-scale').oninput = (e) => {
-    th.textScale = Number(e.target.value);
-    document.getElementById('lbl-text-scale').textContent = `${th.textScale.toFixed(2)}×`;
-    pushThemePreview();
-  };
-  document.getElementById('th-anim-speed').oninput = (e) => {
-    th.animationIntensity = Number(e.target.value);
-    document.getElementById('lbl-anim-speed').textContent = `${th.animationIntensity.toFixed(1)}×`;
-    pushThemePreview();
-  };
-  document.getElementById('th-brightness').oninput = (e) => {
-    th.brightness = Number(e.target.value);
-    document.getElementById('lbl-brightness').textContent = `${Math.round(th.brightness * 100)}%`;
-    pushThemePreview();
-  };
-  document.getElementById('th-fps-cap').onchange = (e) => { th.animationFpsCap = Number(e.target.value); pushThemePreview(true); };
-}
-
-function sizeThemePreviewBezel() {
-  sizeScaledPreview(
-    document.getElementById('theme-preview-box'),
-    document.getElementById('theme-preview-bezel'),
-    document.getElementById('theme-preview-mount'),
-    document.getElementById('theme-scale-root'),
-    14,
-    24
-  );
 }
 
 /* ==================== TAB 5: ALERTS & AUDIO ==================== */
@@ -3193,8 +3381,11 @@ document.getElementById('btn-open-onboarding')?.addEventListener('click', () => 
 
 window.addEventListener('resize', () => {
   if (state.activeTab === 'monitors') drawMonitorMap();
-  if (state.activeTab === 'editor') sizePreviewBezel();
-  if (state.activeTab === 'theme') sizeThemePreviewBezel();
+  if (state.activeTab === 'editor') {
+    sizePreviewBezel();
+    const pop = document.getElementById('studio-popover');
+    if (pop && state.studioPopover) positionStudioPopover(pop, state.studioPopover);
+  }
   sizeOnboardingPreviewBezel();
 });
 
@@ -3291,6 +3482,11 @@ function openOnboardingModal(startStep = 1) {
           <p style="font-size:12.5px;color:var(--st-muted)">Presets matched to your <strong>${escapeHtml(mon?.orientation || 'Monitor')}</strong> display are listed first. Click any preset to preview it live.</p>
         </div>
         <div class="wizard-preset-grid">
+          <button type="button" class="wizard-preset-card" id="wiz-build-custom" style="border-style:dashed;border-color:rgba(255,255,255,0.25);justify-content:center;align-items:center;text-align:center;min-height:112px">
+            <div class="deck-add-ico">${ICONS.plus}</div>
+            <strong style="font-size:12.5px;color:#fff">Build Custom Layout</strong>
+            <span style="font-size:11px;color:var(--st-muted)">Start from a clean canvas and add your own widgets</span>
+          </button>
           ${sortedPresets.map(p => {
             const active = p.id === cfg.activeProfileId;
             const match = p.orientationHint === monHint;
@@ -3518,6 +3714,18 @@ function openOnboardingModal(startStep = 1) {
     modal.querySelectorAll('[data-wiz-step]').forEach(b => {
       b.onclick = () => { state.onboardingStep = Number(b.dataset.wizStep); renderWizard(); };
     });
+    document.getElementById('wiz-build-custom')?.addEventListener('click', () => {
+      const custom = buildBlankProfileTemplate('My Custom Dashboard', 'Custom blank layout');
+      cfg.profiles.push(custom);
+      cfg.pageIds = [custom.id, ...(cfg.pageIds || []).filter(id => id !== custom.id)];
+      cfg.activeProfileId = custom.id;
+      state.selectedWidgetId = null;
+      scheduleSave(true);
+      updateSidebarFooter();
+      updateTopBar();
+      showToast('Created custom layout — add widgets after setup!');
+      renderWizard();
+    });
     modal.querySelectorAll('[data-wiz-preset]').forEach(b => {
       b.onclick = () => {
         const pid = b.dataset.wizPreset;
@@ -3732,7 +3940,10 @@ if (window.chrome?.webview) {
         prof.theme.backgroundType = 'media';
         prof.theme.backgroundMediaFile = msg.fileName;
         scheduleSave(true);
-        if (state.activeTab === 'theme') renderThemeTab();
+        if (state.activeTab === 'editor') {
+          state.renderer?.setState({ config: state.config, profile: prof });
+          if (state.studioPopover?.kind === 'theme') renderStudioPopover();
+        }
       }
     } else if (msg.type === 'weatherResolved') {
       if (msg.ok) {
