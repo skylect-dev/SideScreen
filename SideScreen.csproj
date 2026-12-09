@@ -11,7 +11,7 @@
     <RootNamespace>SideScreen</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\SideScreen.ico</ApplicationIcon>
-    <Version>0.2.0</Version>
+    <Version>0.2.1</Version>
     <Authors>SideScreen</Authors>
     <Description>Modern, ultra-clean hardware monitor and widget dashboard for secondary PC case displays.</Description>
   </PropertyGroup>

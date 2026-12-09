@@ -88,6 +88,7 @@ public partial class StudioWindow : Window
 
     public void PushMessage(object payload)
     {
+        if (_isDragging) return;
         try
         {
             var json = JsonSerializer.Serialize(payload, JsonOptions);
@@ -359,13 +360,23 @@ public partial class StudioWindow : Window
         }
     }
 
+    private volatile bool _isDragging;
+
     private void DragWindowNative()
     {
         if (WindowState == WindowState.Maximized) return;
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd == IntPtr.Zero) return;
-        ReleaseCapture();
-        SendMessage(hwnd, WmNclbuttondown, HtCaption, 0);
+        _isDragging = true;
+        try
+        {
+            ReleaseCapture();
+            SendMessage(hwnd, WmNclbuttondown, HtCaption, 0);
+        }
+        finally
+        {
+            _isDragging = false;
+        }
     }
 
     private void HandleWindowAction(string? action)
