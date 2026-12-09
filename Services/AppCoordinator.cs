@@ -238,6 +238,17 @@ public sealed class AppCoordinator : IDisposable
         _studioWindow?.PushMessage(new { type = "activeProfileChanged", activeProfileId = profileId });
     }
 
+    public void ResetConfigToDefaults()
+    {
+        var fresh = new AppConfig
+        {
+            Profiles = ConfigService.BuildBuiltInPresets()
+        };
+        fresh.ActiveProfileId = fresh.Profiles.FirstOrDefault()?.Id ?? "";
+        fresh.PageIds = [fresh.ActiveProfileId];
+        ApplyConfigFromStudio(fresh);
+    }
+
     public void ApplyConfigFromStudio(AppConfig updated)
     {
         _configService.Update(c =>

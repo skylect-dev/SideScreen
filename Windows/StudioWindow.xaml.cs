@@ -236,6 +236,11 @@ public partial class StudioWindow : Window
                     }
                     break;
 
+                case "resetConfig":
+                    _coordinator.ResetConfigToDefaults();
+                    PushMessage(_coordinator.BuildStatusPayload());
+                    break;
+
                 case "toggleDisplay":
                     _coordinator.ToggleDisplay();
                     PushMessage(_coordinator.BuildStatusPayload());

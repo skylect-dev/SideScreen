@@ -3192,6 +3192,13 @@ function renderSettingsTab() {
             <span class="slider"></span>
           </label>
         </div>
+        <div class="toggle-row" style="padding-bottom:0">
+          <div class="toggle-info">
+            <strong>Reset All Settings</strong>
+            <span>Restore default presets, layouts, theme, and app preferences</span>
+          </div>
+          <button class="btn btn-sm btn-danger" id="btn-reset-all-settings">Reset Defaults</button>
+        </div>
       </div>
     </div>
 
@@ -3259,6 +3266,11 @@ function renderSettingsTab() {
   document.getElementById('set-start-win').onchange = (e) => { cfg.startWithWindows = e.target.checked; scheduleSave(true); };
   document.getElementById('set-start-min').onchange = (e) => { cfg.startMinimizedToTray = e.target.checked; scheduleSave(true); };
   document.getElementById('set-min-tray').onchange = (e) => { cfg.minimizeToTrayOnClose = e.target.checked; scheduleSave(true); };
+  document.getElementById('btn-reset-all-settings')?.addEventListener('click', () => {
+    if (!confirm('Reset all SideScreen settings, presets, and custom layouts back to defaults?')) return;
+    postHost({ type: 'resetConfig' });
+    showToast('Settings reset to defaults');
+  });
 
   document.getElementById('set-update-source').onchange = (e) => { cfg.updateSource = e.target.value.trim(); scheduleSave(true); };
   document.getElementById('btn-check-updates').onclick = () => {
